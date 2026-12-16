@@ -1,0 +1,60 @@
+# Keycloak 源码阅读指南
+
+**第一次读，先打开 [AuthorizationCodeTest.authorizationCodeExchange()](../tests/base/src/test/java/org/keycloak/tests/oauth/AuthorizationCodeTest.java#L587)。**
+这个测试只有十几行，却把一次登录拆成了两个可观察的结果：浏览器先拿到授权码，客户端再用授权码换到访问令牌。
+本指南从这两个结果倒推，沿途解释每次请求由谁处理、状态存在哪里、下一步如何接上。
+
+阅读基线：分支 `code-analysis`，提交 `f6404f22b0`，根 [pom.xml](../pom.xml#L28) 版本 `999.0.0-SNAPSHOT`。
+下文的路径相对仓库根目录，源码链接指向当前工作树；代码变化后优先按类名和方法名定位。
+
+## 总览：先看清三次交接
+
+以 OpenID Connect（OIDC）授权码模式为例，假设用户没有可复用的单点登录会话，使用用户名密码表单，无额外验证、必需操作或授权确认。
+图中省略资源加载和中间跳转，箭头表示 HTTP 交互，不是同一条 Java 调用栈。
+
+```mermaid
+sequenceDiagram
+    participant B as 浏览器
+    participant K as Keycloak
+    participant C as 客户端应用
+    B->>K: ① GET /realms/{realm}/protocol/openid-connect/auth
+    K-->>B: 登录表单（含本次提交地址）
+    B->>K: ② POST /realms/{realm}/login-actions/authenticate
+    K-->>B: 重定向到应用回调，携带 code 和请求中的 state
+    B->>C: 访问回调地址
+    C->>K: ③ POST /realms/{realm}/protocol/openid-connect/token
+    K-->>C: JSON 响应，包含 access_token
+```
+
+| 交接 | 上一步留下什么 | 下一步从哪里接手 |
+| --- | --- | --- |
+| 授权请求 → 提交表单 | 认证会话、当前执行项、表单的 `action` | `LoginActionsService` 恢复这次认证 |
+| 登录完成 → 应用回调 | 用户会话、客户端会话、一次性授权码 | `OIDCLoginProtocol.authenticated()` 构造回调 |
+| 应用回调 → 令牌响应 | 应用提交 `code`，服务端取回关联数据 | `AuthorizationCodeGrantType.process()` 组织换码 |
+
+**在这条 HTTP 链路中，每次请求都有自己的 `KeycloakSession`，跨请求的登录进度和登录结果由其他模型保存。**
+因此，看到第一个请求的 `session.close()`，不表示用户退出了登录。
+
+## 分篇：按问题顺序读
+
+| 阶段 | 章节 | 读完能回答的问题 |
+| --- | --- | --- |
+| 定位 | [01 仓库地图与阅读方法](01-repository-map.md) | 遇到 URL、接口、JSON 字段，分别从哪里开始找？ |
+| 启动 | [02 从 start-dev 到服务就绪](02-bootstrap.md) | 谁发现扩展、创建工厂、初始化 Realm？ |
+| 基础 | [03 请求、事务与 SPI](03-session-spi.md) | `session.getProvider()` 如何找到实现，谁负责关闭它？ |
+| 热身 | [04 跟读一个只读请求](04-discovery-and-realm.md) | 一个 Realm 名称如何变成模型，再变成两个端点地址？ |
+| 登录 ① | [05 授权请求与认证会话](05-authorization.md) | `/auth` 怎么选择客户端、保存参数和选定登录流程？ |
+| 登录 ② | [06 登录表单与认证流程](06-browser-flow.md) | 谁渲染表单，下一次 POST 为什么能接着执行？ |
+| 登录 ② | [07 从认证成功到授权码](07-sessions-and-code.md) | 哪个步骤创建用户会话，谁负责返回 `code`？ |
+| 登录 ③ | [08 从授权码到令牌响应](08-token.md) | 谁选择授权类型，谁填充声明、签名并返回 JSON？ |
+| 横向对照 | [09 管理端：追踪 displayName](09-admin-realm.md) | React 表单、管理 REST、缓存与数据库如何连起来？ |
+| 验证 | [10 用测试复盘与继续阅读](10-tests.md) | 哪些断言能证明读对了，怎样走通下一条链路？ |
+
+## 按目标选路线
+
+- **只想先跑通逻辑**：读 01、04，再按 05 → 08 走完上图，最后对照 10 的测试断言。
+- **准备写服务端扩展**：读 02、03，再比较 04 的 `WellKnownProvider` 和 09 的 `AdminRealmResourceProvider`。
+- **关注管理控制台或数据库**：读 01、04、09，再用 10 的 Realm 测试验证读写路径。
+
+无需先编译整个仓库。
+每篇都给出可以直接点开的源码入口和自检问题；需要本地运行时，再看 [02 的启动步骤](02-bootstrap.md) 或 [10 的测试步骤](10-tests.md)。
