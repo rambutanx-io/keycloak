@@ -7,6 +7,22 @@
 阅读基线：分支 `code-analysis`，提交 `f6404f22b0`，根 [pom.xml](../pom.xml#L28) 版本 `999.0.0-SNAPSHOT`。
 下文的路径相对仓库根目录，源码链接指向当前工作树；代码变化后优先按类名和方法名定位。
 
+## 直接查路径、页面和模型
+
+| 手上的线索 | 查阅入口 |
+| --- | --- |
+| HTTP 方法或一段 URL | [12｜HTTP 路径与 Java 处理器](12-http-paths.md) |
+| 登录模板、账户菜单或管理控制台 URL | [13｜默认页面与前端路由](13-default-pages.md) |
+| 模型名称、关联表、会话或授权关系 | [14｜模型关系总图与 11 张领域分图](14-model-relationships.md) |
+
+例如，要找管理端用户详情，先在 13 查 `/:realm/users/:id/:tab`，在 12 查 `GET /admin/realms/{realm}/users/{user-id}`，最后用 14 的组与角色图判断角色来自哪里。
+
+## 按标准查实现
+
+[功能、规范与实现对照](standards/README.md) 按规范单独分篇，每篇都链接到原文、实现方法和验证用例。
+第一次读可以从 [OAuth 2.0](standards/rfc-6749.md)、[OIDC Core](standards/oidc-core.md) 和 [PKCE](standards/rfc-7636.md) 开始，对照下面的登录流程区分授权、身份和请求关联。
+企业集成则可以从 [SAML](standards/saml-2.md)、[LDAP](standards/rfc-4511.md) 或 [SCIM](standards/rfc-7644.md) 开始。
+
 ## 总览：先看清三次交接
 
 以 OpenID Connect（OIDC）授权码模式为例，假设用户没有可复用的单点登录会话，使用用户名密码表单，无额外验证、必需操作或授权确认。
@@ -34,6 +50,7 @@ sequenceDiagram
 
 **在这条 HTTP 链路中，每次请求都有自己的 `KeycloakSession`，跨请求的登录进度和登录结果由其他模型保存。**
 因此，看到第一个请求的 `session.close()`，不表示用户退出了登录。
+如果你想先弄清 `QuarkusKeycloakSession`、`HttpSession` 和 SSO 会话的区别，可以直接读 [11｜Keycloak 的 Session](11-session-models.md)。
 
 ## 分篇：按问题顺序读
 
@@ -49,6 +66,7 @@ sequenceDiagram
 | 登录 ③ | [08 从授权码到令牌响应](08-token.md) | 谁选择授权类型，谁填充声明、签名并返回 JSON？ |
 | 横向对照 | [09 管理端：追踪 displayName](09-admin-realm.md) | React 表单、管理 REST、缓存与数据库如何连起来？ |
 | 验证 | [10 用测试复盘与继续阅读](10-tests.md) | 哪些断言能证明读对了，怎样走通下一条链路？ |
+| 专题 | [11 Keycloak 的 Session](11-session-models.md) | 多标签页、多应用、离线访问各用什么会话，状态如何过期和注销？ |
 
 ## 按目标选路线
 
