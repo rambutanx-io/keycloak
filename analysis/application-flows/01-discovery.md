@@ -1,0 +1,45 @@
+# 01｜发现发行者与验证公钥
+
+[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+
+**应用第一次连接指定 Realm，如何获得可信的端点与公钥？**
+
+- 入口：`GET R/.well-known/openid-configuration`。
+- 前提：应用已经从部署配置取得可信的 Realm issuer，而不是从未验证的令牌决定信任谁。
+- 结果：确认发行者、可用端点和验证密钥。
+
+## 交互时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as 客户端
+    participant K as Keycloak
+    participant J as 密钥服务
+    C->>C: 读取可信 issuer 和配置的客户端标识
+    C->>K: GET R/.well-known/openid-configuration
+    K->>K: 解析 Realm 和发现文档提供商
+    K-->>C: 返回 issuer、授权端点、令牌端点和 jwks_uri
+    alt 发行者与预期不一致
+        C->>C: 拒绝该配置，停止发起登录
+    else 匹配
+        C->>K: GET 元数据指定的 jwks_uri
+        K->>J: 选择允许公开的 Realm 验证密钥
+        J-->>K: 返回公钥集合
+        K-->>C: 返回 JWKS
+        C->>C: 缓存元数据和密钥，按库策略处理轮换
+    end
+```
+
+## 关键判断与应用处理
+
+发现文档提供配置，不证明任何用户已登录。
+`jwks_uri` 指向验证密钥集合，轮换时可能同时包含多个 `kid`。
+OAuth 元数据的另一种路径见 [RFC 8414](../standards/rfc-8414.md)。
+
+## 源码与验证
+
+- [RealmsResource.getWellKnown()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L231) → [OIDCWellKnownProvider.getConfig()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCWellKnownProvider.java#L106) 组装元数据。
+- [OIDCLoginProtocolService.certs()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L203) 发布 JWKS，参考 [AbstractWellKnownProviderTest.testIssuerMatches()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/oidc/AbstractWellKnownProviderTest.java#L260) 和 [AbstractWellKnownProviderTest.certsWithJwks()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/oidc/AbstractWellKnownProviderTest.java#L311)。
+
+验收：检查响应中 `issuer` 与配置一致，`authorization_endpoint` 和 `token_endpoint` 可由对应发起方访问，取到公钥后仍没有用户会话。

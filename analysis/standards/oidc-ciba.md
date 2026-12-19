@@ -14,6 +14,8 @@
 
 ## 实现边界与验证
 
-`CIBA` 特性默认启用，但需要配置客户端和认证渠道，[当前指南](../../docs/guides/server-admin/partials/sso-protocols/con-oidc-auth-flows.adoc#L135) 仅列出 `poll` 模式和 `login_hint`。
+`CIBA` 特性默认启用，但仍需配置机密客户端、用户提示解析器和独立的认证渠道。
+[管理指南](../../docs/guides/server-admin/partials/sso-protocols/con-oidc-auth-flows.adoc#L135) 的说明与当前源码不同：[CibaConfig](../../server-spi/src/main/java/org/keycloak/models/CibaConfig.java#L33) 声明 `poll` 和 `ping`，默认 `poll`；[回调处理器](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationCallbackEndpoint.java#L103) 在 `ping` 模式通知客户端，再由客户端取令牌。
+请以实际部署的发现元数据、客户端配置及所选解析器能力为准，详见 [CIBA 时序图](../application-flows/48-ciba.md)。
 
 看 [CIBATest.testBackchannelAuthenticationFlow()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/client/CIBATest.java#L812)，按 `auth_req_id` 追踪发起请求与轮询结果的对应关系。

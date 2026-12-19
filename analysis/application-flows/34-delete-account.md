@@ -1,0 +1,53 @@
+# 34｜用户主动删除账号
+
+[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+
+**用户申请永久删除当前 Realm 账号，而不是退出登录**
+
+- 入口：`O/auth` + `kc_action=delete_account`。
+- 前提：已显式启用删除动作，用户拥有 account 客户端所需角色，业务方已评估外部存储影响。
+- 结果：删除成功显示结果页，或取消及明确拒绝。
+
+## 交互时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant B as 浏览器
+    participant AP as 应用
+    participant K as Keycloak
+    participant S as 会话与用户存储
+    U->>AP: 选择删除账号并查看影响范围
+    AP->>B: 生成独立的删除动作授权事务
+    B->>K: GET O/auth，附 delete_account
+    K-->>B: 要求用户重新主动认证
+    B->>K: 完成认证
+    K->>S: 核对目标用户及删除权限
+    alt 权限不满足
+        K-->>B: 显示不可删除提示
+    else 可执行
+        K-->>B: 显示 delete-account-confirm.ftl
+        U->>B: 明确确认或取消
+        B->>K: POST 当前动作
+        alt 确认且存储删除成功
+            K->>S: 移除账号并清理本次认证会话
+            K-->>B: 显示已删除结果页
+        else 取消或存储拒绝删除
+            K-->>B: 提示失败或取消，不宣称删除成功
+        end
+    end
+```
+
+## 关键判断与应用处理
+
+当前实现要求主动重新认证，不能只凭 SSO Cookie 删除。
+成功分支移除认证会话并展示信息页，不要把收到新的授权码当成完成条件。
+外部目录数据、业务订单和留存记录如何处理需要单独定义。
+
+## 源码与验证
+
+- [DeleteAccount.clientHasDeleteAccountRole()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteAccount.java#L145) → [DeleteAccount.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteAccount.java#L82) → [DeleteAccount.removeAuthenticationSession()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteAccount.java#L194)。
+- 参考 [DeleteAccountActionTest.deleteAccountActionSucceeds()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/actions/DeleteAccountActionTest.java#L64) 与 [DeleteAccountActionTest.deleteAccountFailsWithoutRoleFails()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/actions/DeleteAccountActionTest.java#L119)。
+
+验收：仅使用可丢弃测试用户验证，确认缺少角色时被拒绝，成功后不能用原账号重新完成本地登录。

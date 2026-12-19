@@ -7,6 +7,17 @@
 阅读基线：分支 `code-analysis`，提交 `f6404f22b0`，根 [pom.xml](../pom.xml#L28) 版本 `999.0.0-SNAPSHOT`。
 下文的路径相对仓库根目录，源码链接指向当前工作树；代码变化后优先按类名和方法名定位。
 
+## 从应用发起的流程与时序图阅读
+
+[应用发起的登录、授权与注册：80 个场景清单与时序图](application-flows/README.md) 先列场景，再按请求方向、用户操作、会话状态和错误分支逐步跟读。
+首次接入可先看 [Web 授权码登录](application-flows/03-web-code.md)、[直接注册](application-flows/21-register-direct.md)、[用户同意](application-flows/09-consent.md) 和 [单点注销](application-flows/43-rp-logout.md)。
+
+## 按业务领域阅读
+
+如果想先了解 Keycloak 能解决哪些业务问题，从 [业务领域总览与 27 篇分解](business-domains/README.md) 开始。
+总览围绕员工入职、应用访问、企业客户接入、离职撤权和后台对账串起各领域，分篇再对应配置、源码和测试。
+需要实际接入企业目录时，可直接阅读 [User Federation：从 LDAP / AD 到应用授权](15-user-federation.md)。
+
 ## 直接查路径、页面和模型
 
 | 手上的线索 | 查阅入口 |

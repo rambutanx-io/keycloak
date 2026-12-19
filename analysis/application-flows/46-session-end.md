@@ -1,0 +1,64 @@
+# 46｜单设备、单应用和旧式令牌注销
+
+[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+
+**用户只想踢出一台设备，或旧客户端通过刷新令牌退出**
+
+- 入口：账户会话 API 或兼容 `POST O/logout`。
+- 前提：当前用户拥有相应账户操作权限，旧式客户端必须满足该端点的认证规则。
+- 结果：按选定范围结束会话，其他会话分别验证。
+
+## 交互时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant B as 浏览器
+    participant C as 客户端
+    participant K as Keycloak
+    participant S as 会话与用户存储
+    participant R as 下游应用
+    alt 账户中心结束指定会话
+        U->>B: 选择目标设备
+        B->>K: GET R/account/sessions/devices
+        K-->>B: 返回本人的设备与会话
+        B->>K: DELETE R/account/sessions/{id}
+    else 账户中心断开指定应用
+        B->>K: DELETE R/account/applications/{clientId}/sessions
+    else 兼容客户端按令牌注销
+        C->>K: POST O/logout，提供 refresh_token 和要求的客户端认证
+    end
+    K->>S: 核对权限、身份与目标范围
+    K->>S: 清理对应会话或移除客户端关联
+    opt 目标支持通知
+        K->>R: 发送适用的注销通知
+    end
+    alt 来自账户中心
+        K-->>B: 返回账户 API 处理结果
+    else 来自旧式客户端
+        K-->>C: 返回本次注销结果
+    end
+    C->>K: 后续尝试使用目标会话的刷新资格
+    K-->>C: 依据新状态返回结果
+```
+
+## 关键判断与应用处理
+
+| 入口 | 当前实现实际处理的对象 |
+| --- | --- |
+| `DELETE R/account/sessions/{id}` | 同时查找该 ID 对应的在线、离线会话，只处理属于当前用户的记录，不等于清空该设备上所有独立登录 |
+| `DELETE R/account/sessions` | [遍历当前用户在线与离线会话](../../services/src/main/java/org/keycloak/services/resources/account/SessionResource.java#L143)，是否包含当前会话由 `current` 控制 |
+| `DELETE R/account/applications/{clientId}/sessions` | 跨在线和离线会话断开该应用，若父会话再无其他客户端关联也会清理父会话 |
+| `POST O/logout` 且请求体包含 `refresh_token` | [POST 分派](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L357) 进入兼容逻辑，不走普通 RP 发起的浏览器注销确认 |
+
+账户 API 的 `204` 不能单独证明某条会话此前存在，应重新查询会话列表并核实后续刷新结果。
+旧式模式是 Keycloak 兼容行为，新浏览器应用建议使用 [43 应用发起 OIDC 单点注销](43-rp-logout.md)。
+管理员全用户注销另见 [会话专题](../11-session-models.md)。
+
+## 源码与验证
+
+- [SessionResource](../../services/src/main/java/org/keycloak/services/resources/account/SessionResource.java#L171)、[AccountRestService.revokeApplicationSessions()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L408) 与 [LogoutEndpoint.logoutToken()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L533)。
+- 参考 [SessionRestServiceTest.testLogout()](../../tests/base/src/test/java/org/keycloak/tests/account/SessionRestServiceTest.java#L291) 和 [LogoutTest.postLogout()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/oauth/LogoutTest.java#L117)。
+
+验收：在两个浏览器、两个客户端上操作，核对目标会话的后续刷新被拒绝，并确认未选会话符合预期。

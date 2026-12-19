@@ -1,0 +1,54 @@
+# 26｜登录中的强制操作、条款与资料校验
+
+[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+
+**密码已通过，为什么应用还收不到回调？**
+
+- 入口：登录后由 Realm、用户或认证会话触发，`L/required-action`。
+- 前提：管理员定义启用的动作、优先级和用户资料规则，或在账号上直接要求某项操作。
+- 结果：待办条件满足后才继续授权。
+
+## 交互时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant B as 浏览器
+    participant W as 应用后端
+    participant K as Keycloak
+    participant S as 会话与用户存储
+    W-->>B: 进入常规授权请求
+    B->>K: 完成正常浏览器认证
+    K->>S: 检查用户、认证会话和当前动作触发条件
+    loop 仍有优先执行的动作
+        K-->>B: 展示条款、补资料或改密页面
+        U->>B: 接受、提交或拒绝
+        B->>K: POST 当前 required-action 表单
+        K->>K: 检查动作与当前认证会话是否匹配
+        alt 动作完成
+            K->>S: 保存变更并清理对应待办
+        else 校验失败
+            K-->>B: 展示当前动作的新挑战
+        end
+    end
+    alt 全部要求满足
+        K-->>B: 完成其他授权要求后返回 code
+        B->>W: 回到应用
+    else 用户拒绝或流程终止
+        K-->>B: 返回协议错误或终止页，不发成功结果
+    end
+```
+
+## 关键判断与应用处理
+
+服务端强制动作不能用可取消的应用请求代替。
+`VERIFY_PROFILE` 是按规则检查资料，`UPDATE_PROFILE` 是明确修改资料。
+使用条款同意不是 OAuth 数据访问同意，后者见 [09 首次授权、增量授权与用户拒绝](09-consent.md)。
+
+## 源码与验证
+
+- [AuthenticationProcessor.authenticationComplete()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1281) → [AuthenticationManager.nextRequiredAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1225) → [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191)。
+- [VerifyUserProfile.evaluateTriggers()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyUserProfile.java#L58) 检查资料，[TermsAndConditions.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/TermsAndConditions.java#L78) 处理条款，参考 [TermsAndConditionsTest.termsDeclined()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/actions/TermsAndConditionsTest.java#L121) 和 [RequiredActionResetPasswordTest.tempPassword()](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/actions/RequiredActionResetPasswordTest.java#L102)。
+
+验收：为测试账号设置临时密码及必填资料，核对全部完成前没有业务回调，拒绝条款时授权不被视为成功。
