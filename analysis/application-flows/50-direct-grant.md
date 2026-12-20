@@ -1,6 +1,6 @@
 # 50｜历史密码授权（Direct Grant）
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **已有系统仍使用密码授权，为什么不能弹出注册、代理登录或必需动作页面？**
 
@@ -18,12 +18,12 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>C: 启动历史应用的旧登录功能
-    C->>K: 旧式令牌请求，应用本身接触用户凭据
-    K->>K: 检查客户端是否被允许以及适用的策略
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ResourceOwnerPasswordCredentialsGrantType.process()<br/>历史 password 授权，仅用于迁移对照
+    K->>K: TokenEndpoint.checkClient()<br/>认证客户端，后续按客户端与 Grant 策略检查
     alt 策略禁止
         K-->>C: 拒绝旧授权方式，应用应引导迁移
     else 兼容部署允许
-        K->>S: 执行非浏览器 Direct Grant 流程
+        K->>S: AuthenticationFlowResolver.resolveDirectGrantFlow()<br/>选择 Direct Grant 流程执行非浏览器认证
         alt 需要交互页面、必需操作或验证失败
             K-->>C: 返回失败，无法转为浏览器交互
             C-->>U: 指向受支持的登录或账户恢复入口
@@ -32,6 +32,16 @@ sequenceDiagram
         end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [ResourceOwnerPasswordCredentialsGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ResourceOwnerPasswordCredentialsGrantType.java#L67) |
+
+图中其他断点：
+
+- 第 3 步：[TokenEndpoint.checkClient()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L215)。
 
 ## 关键判断与应用处理
 

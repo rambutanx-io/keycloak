@@ -1,10 +1,10 @@
 # 14｜LDAP 或 AD 员工登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **业务应用使用 Keycloak 登录页，但员工密码仍由企业目录验证**
 
-- 入口：`O/auth` → Keycloak 用户名密码表单。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` → Keycloak 用户名密码表单。
 - 前提：已配置 LDAP 提供商、可信连接、查询范围以及组或角色 Mapper，本例没有本地密码覆盖。
 - 结果：外部账号映射为本域用户并参与授权。
 
@@ -19,28 +19,44 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant D as 企业目录
-    W-->>B: 302 到 O/auth
-    B->>K: 开始认证
-    K-->>B: 返回 Keycloak 登录页
+    W-->>B: 302 到 Keycloak 授权端点
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>开始认证
+    K-->>B: UsernamePasswordForm.authenticate()<br/>200 返回 Keycloak 登录页
     U->>B: 在该页输入员工凭据
-    B->>K: POST L/authenticate
-    K->>S: 查询缓存与本地用户及联邦关联
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交员工凭据
+    K->>S: UserStorageManager.getUserByAttribute()<br/>查本地用户与联邦关联
     opt 首次查询或需要刷新目录数据
         K->>D: 用查询账号查找目录条目与稳定标识
         D-->>K: 返回属性、用户 DN 与映射信息
-        K->>S: 建立代理或按需导入关联记录
+        K->>S: LDAPStorageProvider.importUserFromLDAP()<br/>按配置建立本地用户表示
     end
-    K->>D: 通过受保护连接以员工 DN 验证密码
+    K->>D: LDAPOperationManager.authenticate()<br/>LDAP Bind：通过受保护连接验证员工密码
     alt 目录验证不通过
-        D-->>K: 拒绝或返回目录策略错误
+        D-->>K: 返回目录拒绝或验证错误
         K-->>B: 停止或引导适用的后续动作
     else 通过
         D-->>K: 确认身份
         K->>S: 汇总映射、认证要求和会话
-        K-->>B: 完成流程后回调授权码
-        B->>W: 访问回调，应用再独立换码
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成流程后 302 返回授权码
+        B->>W: GET /callback（应用示例），核对事务
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>由业务后端独立换码
+        K-->>W: 返回本域令牌，不返回 LDAP 密码
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 5 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) → [UserCredentialManager.isValid()](../../model/storage/src/main/java/org/keycloak/credential/UserCredentialManager.java#L72) |
+| 17 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+
+图中其他断点：
+
+- 第 3 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
+- 第 9 步：[LDAPStorageProvider.importUserFromLDAP()](../../federation/ldap/src/main/java/org/keycloak/storage/ldap/LDAPStorageProvider.java#L684)。
+- 第 15 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

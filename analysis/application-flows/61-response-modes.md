@@ -1,10 +1,10 @@
 # 61｜授权响应模式：Query、Fragment、Form Post 与 JARM
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **同一回调为何有时收到 GET、有时是 POST、有时只有一个 response 参数？**
 
-- 入口：`O/auth` + `response_mode`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `response_mode`。
 - 前提：回调处理器明确允许的传输模式，使用 JARM 时还须配置相应算法与密钥。
 - 结果：客户端按约定模式读取并验证授权响应。
 
@@ -18,23 +18,34 @@ sequenceDiagram
     participant K as Keycloak
     participant W as 应用后端
     C->>B: 选择约定的响应模式并发起授权
-    B->>K: GET O/auth
-    K->>K: 检查响应类型与模式兼容性，完成登录
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交 response_type 与 response_mode
+    K->>K: AuthorizationEndpointChecker.checkResponseType()<br/>校验模式与类型，按需完成认证
+    K->>K: OIDCRedirectUriBuilder.fromUri()<br/>根据 response_mode 选择响应构造器
     opt JARM 变体
-        K->>K: 将结果写入授权响应 JWT，签名并按配置加密
+        K->>K: OIDCRedirectUriBuilder.JWTRedirectUriBuilder.build()<br/>封装授权响应 JWT，签名并按配置加密
     end
     alt query 或 query.jwt
-        K-->>B: 重定向至带查询参数的回调
-        B->>W: GET 应用回调，携带参数或 response
+        K-->>B: 302 Location 指向带查询参数的回调
+        B->>W: GET /callback（应用示例），携带参数或 response
     else fragment 或 fragment.jwt
-        K-->>B: 重定向至带片段的回调
-        B->>C: 浏览器端读取片段，服务器看不到该片段
+        K-->>B: 302 Location 指向带片段的回调
+        B->>C: 浏览器端读取 fragment，服务器收不到片段
     else form_post 或 form_post.jwt
-        K-->>B: 生成提交至回调地址的 HTML 表单
-        B->>W: POST 应用回调，携带字段或 response
+        K-->>B: 200 返回指向已登记回调地址的自动提交表单
+        B->>W: POST /callback（应用示例），携带字段或 response
     end
     Note over C,W: 实际接收方先验证外层响应，再按结果选择换码或处理错误
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointChecker.checkResponseType()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L183) → [OIDCResponseMode.parse()](../../services/src/main/java/org/keycloak/protocol/oidc/utils/OIDCResponseMode.java#L39) |
+
+图中其他断点：
+
+- 第 5 步：[OIDCRedirectUriBuilder.JWTRedirectUriBuilder.build()](../../services/src/main/java/org/keycloak/protocol/oidc/utils/OIDCRedirectUriBuilder.java#L239)。
 
 ## 关键判断与应用处理
 

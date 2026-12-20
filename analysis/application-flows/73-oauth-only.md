@@ -1,10 +1,10 @@
 # 73｜只授权访问 API，不请求 OIDC 身份
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用只想取得用户委托的访问权限，不需要充当登录客户端**
 
-- 入口：`O/auth` + `response_type=code`，不请求 `openid`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `response_type=code`，不请求 `openid`。
 - 前提：目标客户端和策略允许 OAuth 请求，已配置有效回调和所需访问范围。
 - 结果：客户端取得访问令牌，不应期待 OIDC ID Token。
 
@@ -20,21 +20,42 @@ sequenceDiagram
     participant A as 业务 API
     U->>C: 请求连接一个外部 API
     C->>B: 创建独立授权事务和 PKCE，申请已配置的 API scope
-    B->>K: GET O/auth，response_type=code，不含 openid
-    K-->>B: 需要时展示账号验证与授权确认
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，scope 中不含 openid
+    opt 身份仍需验证
+        K-->>B: 显示本域登录表单
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>用户登录授权服务器
+    end
+    K-->>B: 本例需要同意，302 进入授权步骤
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+    K-->>B: 展示 API 所需范围
     U->>B: 确认申请的访问范围
-    B->>K: 提交授权选择
+    B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交允许或拒绝决定
     alt 用户拒绝或范围不允许
-        K-->>B: 返回受控错误，应用不获得该授权
+        K-->>B: OIDCLoginProtocol.sendError()<br/>返回相应错误，不发放本次授权码
     else 授权通过
-        K-->>B: 重定向应用回调并带 code
-        B->>C: 交付回调结果
-        C->>K: POST O/token，交换授权码
-        K-->>C: 返回访问令牌和适用的刷新凭据，不生成 OIDC 身份结果
-        C->>A: 使用目标访问令牌调用 API
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 回到应用，携带 code 和 state
+        B->>C: GET /callback（应用示例），核对授权响应
+        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按授权码方式兑换，使用原来的 code_verifier
+        K-->>C: OAuth2GrantTypeBase.createTokenResponseBuilder()<br/>返回访问令牌及适用的刷新凭据，没有 OIDC ID Token
+        C->>A: GET /orders（业务 API 示例），使用面向该服务的令牌
         A-->>C: 返回授权范围内的数据
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointChecker.checkOIDCRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L275) |
+| 5 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 10 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) |
+| 14 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) → [OAuth2GrantTypeBase.createTokenResponseBuilder()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/OAuth2GrantTypeBase.java#L119) |
+
+图中其他断点：
+
+- 第 11 步：[OIDCLoginProtocol.sendError()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L390)。
+- 第 12 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

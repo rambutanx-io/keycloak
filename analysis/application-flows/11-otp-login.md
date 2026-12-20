@@ -1,6 +1,6 @@
 # 11｜密码后的动态口令验证
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **登录表单通过后，用户还要用认证器应用输入一次性口令**
 
@@ -18,16 +18,16 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant F as 认证器
-    B->>K: POST L/authenticate，完成第一因素
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交第一因素
     K->>S: 记录用户、执行状态并查询 OTP 凭据
-    K->>K: 评估条件子流程与当前必需步骤
+    K->>K: DefaultAuthenticationFlow.processFlow()<br/>评估条件子流程与当前必需步骤
     alt 需要验证已有 OTP
-        K-->>B: 返回 login-otp.ftl 和新的表单 action
+        K-->>B: OTPFormAuthenticator.authenticate()<br/>返回 login-otp.ftl 与新的表单 action
         U->>F: 获取当前口令
         F-->>U: 显示动态码
         U->>B: 输入动态码并选择对应凭据
-        B->>K: POST 当前表单 action
-        K->>S: 按凭据类型和策略验证口令
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用 OTP 执行项对应的 session_code 和 execution
+        K->>S: OTPCredentialProvider.isValid()<br/>按凭据类型和策略验证动态码
         alt 口令被接受
             K->>S: 记录该执行项成功并继续剩余流程
             K-->>B: 下一页或授权响应
@@ -35,9 +35,23 @@ sequenceDiagram
             K-->>B: 返回错误提示或适用的失败处置
         end
     else 未配置且该流程要求登记
-        K-->>B: 在允许的后续操作中引导登记
+        K-->>B: 进入登记分支时返回 302
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP
+        K-->>B: 显示登记页面，后续见第 29 篇
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 8 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [OTPFormAuthenticator.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/OTPFormAuthenticator.java#L58) → [OTPCredentialProvider.isValid()](../../services/src/main/java/org/keycloak/credential/OTPCredentialProvider.java#L87) |
+| 14 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [UpdateTotp.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateTotp.java#L104) |
+
+图中其他断点：
+
+- 第 4 步：[OTPFormAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/OTPFormAuthenticator.java#L64)。
 
 ## 关键判断与应用处理
 

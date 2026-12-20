@@ -1,6 +1,6 @@
 # 66｜业务应用发起数字凭证邀约
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户在员工门户点击“领取员工证”，怎样把流程交给钱包？**
 
@@ -20,24 +20,39 @@ sequenceDiagram
     participant L as 钱包
     U->>AP: 点击领取员工证
     AP->>B: 带凭证邀约动作和配置进入 OIDC 授权
-    B->>K: GET O/auth，完成所需身份验证
-    K->>K: 核对凭证配置与用户可领取资格
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=verifiable_credential_offer:{配置}
+    K-->>B: 身份验证完成后 302 转入邀约动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按服务端给出的 execution 继续
+    K->>K: VerifiableCredentialOfferAction.requiredActionChallenge()<br/>核对凭证配置与用户资格
     alt 不具备资格
         K-->>B: 显示错误或回调操作失败
     else 可生成邀约
-        K-->>B: 返回邀约链接或二维码页面
+        K-->>B: VerifiableCredentialOfferAction.createCredentialsOffer()<br/>生成邀约，向浏览器展示二维码或链接
         par 钱包侧
             U->>L: 打开本机链接或在另一台设备扫码
-            L->>K: GET R/protocol/oid4vc/credential-offer/{nonce}
+            L->>K: GET /realms/{realm}/protocol/oid4vc/credential-offer/{nonce}<br/>OID4VCIssuerEndpoint.getCredentialOffer()<br/>使用邀约中的 nonce 读取 Credential Offer
             K-->>L: 返回邀约及可用授权方式
         and 门户侧
             U->>B: 确认已查看或取消
-            B->>K: 提交原动作表单
-            K-->>B: 返回门户授权结果及动作状态
-            B->>AP: 只更新邀约交互状态
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交邀约页面操作，取消与成功分别处理
+            K-->>B: OIDCLoginProtocol.authenticated()<br/>继续 OIDC 回调，返回动作状态
+            B->>AP: GET /callback（门户示例）<br/>只确认邀约交互结果，不能代替钱包侧签发结果
         end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 5 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [VerifiableCredentialOfferAction.requiredActionChallenge()](../../services/src/main/java/org/keycloak/protocol/oid4vc/issuance/requiredactions/VerifiableCredentialOfferAction.java#L87) |
+| 10 | `GET /realms/{realm}/protocol/oid4vc/credential-offer/{nonce}` | [OID4VCIssuerEndpoint.getCredentialOffer()](../../services/src/main/java/org/keycloak/protocol/oid4vc/issuance/OID4VCIssuerEndpoint.java#L668) |
+| 13 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [VerifiableCredentialOfferAction.processAction()](../../services/src/main/java/org/keycloak/protocol/oid4vc/issuance/requiredactions/VerifiableCredentialOfferAction.java#L196) |
+
+图中其他断点：
+
+- 第 14 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

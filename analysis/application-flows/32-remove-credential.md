@@ -1,6 +1,6 @@
 # 32｜移除已登记凭据
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **更换设备后只删除旧 OTP 或安全密钥，保留其他登录方式**
 
@@ -20,23 +20,34 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 选择要移除的旧设备
     AP->>B: 请求参数化删除动作
-    B->>K: GET O/auth，附 delete_credential 与凭据 ID
-    K->>S: 查询当前用户的目标凭据并核对可删除条件
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_credential:{credentialId}
+    K->>S: 检查身份与操作要求，解析目标凭据类型
     alt 不存在或不允许移除
         K-->>B: 返回失败，不删除其他凭据
     else 允许继续
         opt 需要再次验证已有因素
             K-->>B: 显示验证页
-            B->>K: 完成验证
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成所需的再次验证
         end
-        K-->>B: 显示 delete-credential.ftl
+        K-->>B: 302 至删除动作
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端生成的动作地址
+        K-->>B: 200 delete-credential.ftl
         U->>B: 确认或取消
-        B->>K: 提交当前动作
-        K->>S: 仅在确认并验证通过后移除目标凭据
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次操作
+        K->>S: DeleteCredentialAction.processAction()<br/>确认并通过检查后才移除目标凭据
         K-->>B: 返回相应动作结果
-        B->>AP: 回调后刷新凭据列表
+        B->>AP: GET /callback（应用示例）<br/>核对操作结果，再刷新凭据列表
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 7 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 9 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [DeleteCredentialAction.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteCredentialAction.java#L110) |
+| 12 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [DeleteCredentialAction.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteCredentialAction.java#L146) |
 
 ## 关键判断与应用处理
 

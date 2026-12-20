@@ -1,6 +1,6 @@
 # 25｜受权应用发送初始化或必需操作邮件
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **后台开户后邀请用户设置初始密码、补资料或验证邮箱**
 
@@ -19,28 +19,56 @@ sequenceDiagram
     participant M as 邮箱
     participant U as 用户
     participant B as 浏览器
-    G->>K: PUT /admin/realms/{realm}/users/{id}/execute-actions-email，提交动作列表
+    alt 发送初始化动作列表
+        G->>K: PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email<br/>UserResource.executeActionsEmail()<br/>提交所需动作 ID 列表
+    else 只发送邮箱验证
+        G->>K: PUT /admin/realms/{realm}/users/{user-id}/send-verify-email<br/>UserResource.sendVerifyEmail()<br/>使用专用验证入口
+    end
     K->>S: 检查管理权限、用户、动作和允许的回跳目标
     K->>M: 发送动作邮件
     K-->>G: 返回管理调用结果
     M-->>U: 用户收到一次业务邀请
     U->>B: 打开动作链接
-    B->>K: GET L/action-token
+    B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按 key 类型选择令牌处理器
     alt 令牌无效或动作不可执行
         K-->>B: 显示错误或过期提示
     else 可执行
         opt 需要确认此次操作
-            K-->>B: 展示目标动作列表
-            B->>K: 用户确认继续
+            K-->>B: 根据邮件用途展示确认页
+            alt 初始化动作列表
+                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认执行，沿用页面给出的 actionUri
+            else 仅验证邮箱
+                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认邮件地址
+            end
         end
         loop 剩余待办动作
-            K-->>B: 展示当前动作页面
-            B->>K: POST L/required-action
+            opt 服务器要求浏览器跳转
+                K-->>B: 302 指向下一项动作
+                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>携带当前 execution
+            end
+            K-->>B: AuthenticationManager.executeAction()<br/>展示当前动作页面
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前表单的 execution 与 session_code
             K->>S: 保存成功的变更并推进状态
         end
         K-->>B: 完成页或允许的回跳地址
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email` | [UserResource.executeActionsEmail()](../../services/src/main/java/org/keycloak/services/resources/admin/UserResource.java#L1159) |
+| 2 | `PUT /admin/realms/{realm}/users/{user-id}/send-verify-email` | [UserResource.sendVerifyEmail()](../../services/src/main/java/org/keycloak/services/resources/admin/UserResource.java#L1224) |
+| 8 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [LoginActionsService.handleActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L571) |
+| 11 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [ExecuteActionsActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/execactions/ExecuteActionsActionTokenHandler.java#L87) |
+| 12 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [VerifyEmailActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/verifyemail/VerifyEmailActionTokenHandler.java#L82) |
+| 14 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 16 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.processRequireAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1211) |
+
+图中其他断点：
+
+- 第 15 步：[AuthenticationManager.executeAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1420)。
 
 ## 关键判断与应用处理
 

@@ -1,10 +1,10 @@
 # 56｜SAML IdP 发起登录（对照）
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **企业门户直接打开某一业务应用，不由 SP 先生成请求**
 
-- 入口：`GET R/protocol/saml/clients/{url-name}`。
+- 入口：`GET /realms/{realm}/protocol/saml/clients/{url-name}`。
 - 前提：目标配置 IDP Initiated SSO URL Name，SP 明确允许此类无先行 AuthnRequest 的登录。
 - 结果：Keycloak 主动向目标 SP 交付 SAML 响应。
 
@@ -19,22 +19,33 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant RP as SAML 应用
     U->>B: 在企业门户点击目标应用
-    B->>K: GET R/protocol/saml/clients/{url-name}
-    K->>S: 查目标客户端与登记的 ACS
+    B->>K: GET /realms/{realm}/protocol/saml/clients/{client}<br/>SamlService.idpInitiatedSSO()<br/>client 为配置的 URL 名，可带 RelayState
+    K->>S: SamlService.getUrlAndBindingForIdpInitiatedSso()<br/>选择客户端允许的 ACS 和响应绑定
     alt 客户端或目标绑定不可用
         K-->>B: 返回错误，不向任意地址发送断言
     else 允许主动登录
-        K->>S: 建立认证事务或复用当前身份
+        K->>S: SamlService.getOrCreateLoginSessionForIdpInitiatedSso()<br/>建立登录事务，检查是否已有 SSO
         opt 需要交互
             K-->>B: 返回登录页
-            B->>K: 完成认证
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证步骤
         end
-        K-->>B: 返回向 SP 投递的响应
-        B->>RP: 将 SAMLResponse 交给 ACS
+        K-->>B: SamlProtocol.authenticated()<br/>生成发往目标 SP 的响应，本例为 POST Binding
+        B->>RP: POST {SP 的 ACS 地址}（配置地址）<br/>提交 SAMLResponse 和适用的 RelayState
         RP->>RP: 按允许的主动登录配置验证断言
         RP-->>B: 成功后建立应用会话，否则拒绝
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/saml/clients/{client}` | [SamlService.idpInitiatedSSO()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1108) → [SamlService.getUrlAndBindingForIdpInitiatedSso()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1148) |
+| 7 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+
+图中其他断点：
+
+- 第 5 步：[SamlService.getOrCreateLoginSessionForIdpInitiatedSso()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1177)。
 
 ## 关键判断与应用处理
 

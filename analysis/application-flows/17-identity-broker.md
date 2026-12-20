@@ -1,10 +1,10 @@
 # 17｜企业 IdP 或社交账号登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户从订单应用选企业身份提供商，谁接收上游回调？**
 
-- 入口：`O/auth`，可带 `kc_idp_hint`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth`，可带 `kc_idp_hint`。
 - 前提：已配置上游提供商别名和独立的 Broker 回调，图中用上游 OIDC 为例。
 - 结果：上游身份被转换成本域的授权结果。
 
@@ -19,33 +19,43 @@ sequenceDiagram
     participant K as Keycloak
     participant I as 上游 IdP
     participant S as 会话与用户存储
-    W-->>B: 302 到本域 O/auth
-    B->>K: 开始登录，选择或提示上游别名
-    K->>S: 保存原客户端和认证会话
-    K-->>B: 返回上游授权地址
-    B->>I: 访问企业 IdP
+    W-->>B: 302 到本域授权端点
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>以 kc_idp_hint 选择上游为例
+    K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>保存客户端与本次认证进度
+    K-->>B: 303 指向该提供商的代理登录地址
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/login<br/>IdentityBrokerService.performLogin()<br/>原客户端、tab_id 与登录上下文
+    K-->>B: 303 到上游 authorization_endpoint（OIDC 示例）
+    B->>I: GET {上游 authorization_endpoint}（配置地址）
     I-->>B: 展示企业认证或已登录确认页
     U->>B: 完成上游要求的认证
-    B->>I: 提交上游表单
+    B->>I: POST {上游表单 action}（上游决定）
     I-->>B: 重定向到 Keycloak Broker 回调
-    B->>K: GET R/broker/alias/endpoint，传递上游结果
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint<br/>AbstractOAuth2IdentityProvider.Endpoint.authResponse()<br/>上游 code 与独立的 state
     alt 上游拒绝或结果无效
         K-->>B: 显示错误或向安全回调返回失败
     else 上游返回有效授权码
-        K->>I: 在后端兑换上游 code
+        K->>I: POST {上游 token_endpoint}（配置地址）<br/>使用 Keycloak 在上游的客户端身份
         I-->>K: 返回上游身份令牌和获准的数据
-        K->>S: 校验并查找本地账号关联
+        K->>S: IdentityBrokerService.authenticated()<br/>校验结果并查找本地账号关联
         opt 首次使用此身份
-            K-->>B: 转入首次代理登录流程
-            B->>K: 完成必要的确认或资料补充
+            K-->>B: 302 转入首次代理登录
+            B->>K: GET /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginGet()<br/>获取首登页面或继续自动步骤
+            K-->>B: 如需交互，返回资料确认表单
+            B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>有表单时提交必要资料
+            K-->>B: 成功后 302 至首登收尾地址
+            B->>K: GET /realms/{realm}/broker/after-first-broker-login<br/>IdentityBrokerService.afterFirstBrokerLogin()<br/>恢复代理身份和本域用户
         end
         opt 配置了代理登录后流程
-            K-->>B: 按本域要求继续验证
-            B->>K: 完成 Post Broker Login
+            K-->>B: 302 进入已绑定的 Post Login Flow
+            B->>K: GET /realms/{realm}/login-actions/post-broker-login<br/>LoginActionsService.postBrokerLoginGet()<br/>获取后置验证页
+            K-->>B: 本域追加验证，例如 OTP
+            B->>K: POST /realms/{realm}/login-actions/post-broker-login<br/>LoginActionsService.postBrokerLoginPost()<br/>完成后置验证
+            K-->>B: 302 到代理收尾入口
+            B->>K: GET /realms/{realm}/broker/after-post-broker-login<br/>IdentityBrokerService.afterPostBrokerLoginFlow()<br/>核对完成状态
         end
-        K-->>B: 其余要求满足后返回应用回调和本域 code
-        B->>W: 访问原应用回调
-        W->>K: 使用本域 code 换码
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回应用回调和本域 code
+        B->>W: GET /callback（应用示例）
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用本域 code 换码
         K-->>W: 本域令牌，发行者为 Keycloak
     end
 ```
@@ -62,29 +72,56 @@ sequenceDiagram
     participant I as IdentityBrokerService
     participant L as LoginActionsService
     participant S as 认证会话
-    I->>S: 按外部身份解析已关联的本域用户
+    I->>S: IdentityBrokerService.authenticated()<br/>按外部身份解析已关联的本域用户
     opt 尚未建立关联
-        I-->>B: 转入首次登录流程
-        B->>L: 完成 L/first-broker-login 中的建号或关联证明
-        L-->>B: 引导返回 after-first-broker-login
-        B->>I: 恢复当前代理事务
+        I-->>B: 302 转入首次登录流程
+        B->>L: GET /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginGet()<br/>进入首次代理登录
+        L-->>B: 如需用户交互，返回首登表单
+        B->>L: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交建号或关联信息
+        L-->>B: 302 至首登完成入口
+        B->>I: GET /realms/{realm}/broker/after-first-broker-login<br/>IdentityBrokerService.afterFirstBrokerLogin()<br/>恢复当前代理事务
     end
-    I->>I: 读取当前 IdP 的 Post Login Flow 绑定
+    I->>I: IdentityBrokerService.finishOrRedirectToPostBrokerLogin()<br/>读取 Post Login Flow 绑定
     alt 已配置且本次需要验证
         I->>S: 保存代理上下文和是否首次登录的标志
-        I-->>B: 302 至 L/post-broker-login
-        B->>L: 执行本域追加验证，例如 OTP
-        L-->>B: 通过后返回代理完成入口
-        B->>I: GET R/broker/after-post-broker-login
+        I-->>B: 302 到后置认证步骤
+        B->>L: GET /realms/{realm}/login-actions/post-broker-login<br/>LoginActionsService.postBrokerLoginGet()<br/>进入后置认证
+        L-->>B: 展示 OTP 表单（示例）
+        B->>L: POST /realms/{realm}/login-actions/post-broker-login<br/>LoginActionsService.postBrokerLoginPost()<br/>提交追加验证
+        L-->>B: 302 引导返回代理完成入口
+        B->>I: GET /realms/{realm}/broker/after-post-broker-login<br/>IdentityBrokerService.afterPostBrokerLoginFlow()<br/>校验当前事务
         I->>S: 验证成功标志，恢复并清理临时上下文
     else 未配置后置流程
-        I->>I: 继续本域认证收尾
+        I->>I: IdentityBrokerService.afterPostBrokerLoginFlowSuccess()<br/>继续本域认证收尾
     end
     I-->>B: 仅全部满足后才继续原应用授权
 ```
 
 内部判断见 [finishOrRedirectToPostBrokerLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1012) 与 [afterPostBrokerLoginFlow()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1043)。
 对照 [已有用户在后置流程达到所需认证等级](../../tests/base/src/test/java/org/keycloak/tests/broker/oidc/KcOidcBrokerEssentialAcrTest.java#L75) 与 [静默请求遇到 OTP 需交互](../../testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/broker/KcOidcBrokerPromptNoneRedirectTest.java#L212)。
+
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [IdentityProviderAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/IdentityProviderAuthenticator.java#L51) |
+| 1.5 | `GET /realms/{realm}/broker/{provider_alias}/login` | [IdentityBrokerService.performLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L409) → [AbstractOAuth2IdentityProvider.performLogin()](../../services/src/main/java/org/keycloak/broker/oidc/AbstractOAuth2IdentityProvider.java#L210) |
+| 1.12 | `GET /realms/{realm}/broker/{provider_alias}/endpoint` | [AbstractOAuth2IdentityProvider.Endpoint.authResponse()](../../services/src/main/java/org/keycloak/broker/oidc/AbstractOAuth2IdentityProvider.java#L1010) → [IdentityBrokerService.authenticated()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L722) |
+| 1.18、2.3 | `GET /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginGet()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L855) |
+| 1.20 | `POST /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L866) → [IdpReviewProfileAuthenticator.actionImpl()](../../services/src/main/java/org/keycloak/authentication/authenticators/broker/IdpReviewProfileAuthenticator.java#L114) |
+| 1.22、2.7 | `GET /realms/{realm}/broker/after-first-broker-login` | [IdentityBrokerService.afterFirstBrokerLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L886) |
+| 1.24、2.11 | `GET /realms/{realm}/login-actions/post-broker-login` | [LoginActionsService.postBrokerLoginGet()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L877) |
+| 1.26、2.13 | `POST /realms/{realm}/login-actions/post-broker-login` | [LoginActionsService.postBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L888) → [OTPFormAuthenticator.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/OTPFormAuthenticator.java#L58) |
+| 1.28 | `GET /realms/{realm}/broker/after-post-broker-login` | [IdentityBrokerService.afterPostBrokerLoginFlow()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1043) |
+| 1.31 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+| 2.5 | `POST /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L866) |
+| 2.15 | `GET /realms/{realm}/broker/after-post-broker-login` | [IdentityBrokerService.afterPostBrokerLoginFlow()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1043) → [IdentityBrokerService.afterPostBrokerLoginFlowSuccess()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1076) |
+
+图中其他断点：
+
+- 第 1.3 步：[AuthorizationEndpointBase.createAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/AuthorizationEndpointBase.java#L181)。
+- 第 1.29 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
+- 第 2.8 步：[IdentityBrokerService.finishOrRedirectToPostBrokerLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1012)。
 
 ## 关键判断与应用处理
 

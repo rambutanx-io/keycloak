@@ -1,10 +1,10 @@
 # 78｜登录提示、语言选择与偏好保存
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用已知语言或账号标识，能否让登录页提前展示正确内容？**
 
-- 入口：`O/auth` 中的 `ui_locales`、`login_hint`，可选 IdP 提示。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` 中的 `ui_locales`、`login_hint`，可选 IdP 提示。
 - 前提：Realm 支持所需语言，实际主题与认证器使用相应提示，用户偏好写入取决于存储策略。
 - 结果：选定显示语言或预填账号，仍需正常认证。
 
@@ -20,19 +20,32 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>C: 选择界面语言并点击登录
     C->>B: 构造带可选提示的授权请求
-    B->>K: GET O/auth，携带 ui_locales 与适用的 login_hint
-    K->>S: 在认证会话保留请求参数
-    K->>K: 根据支持语言、用户偏好与请求选择显示语言
-    K-->>B: 渲染登录页，按认证器能力预填账号
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>ui_locales 与适用的 login_hint
+    K->>S: AuthorizationEndpoint.updateAuthenticationSession()<br/>保存当前请求中的提示信息
+    K->>K: DefaultLocaleSelectorProvider.resolveLocale()<br/>读取支持的语言与适用偏好
+    K-->>B: UsernamePasswordForm.authenticate()<br/>显示登录页，按配置预填账号
     opt 用户显式选择另一种语言
-        B->>K: 跟随页面的语言切换地址
+        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>本例是登录页，跟随含 kc_locale 的生成链接
         K-->>B: 返回本次流程的本地化页面
     end
     U->>B: 确认实际账号并完成身份验证
-    B->>K: 提交当前表单
-    K->>S: 根据偏好更新策略写入语言或维护 Cookie
-    K-->>B: 继续原应用授权，语言选择本身不授予权限
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前执行项的表单
+    K->>S: UpdateUserLocaleAction.evaluateTriggers()<br/>更新语言偏好或维护语言 Cookie
+    K-->>B: 按流程继续，语言选择本身不授予权限
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 7 | `GET /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticate()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L328) → [LoginActionsService.processLocaleParam()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L350) |
+| 10 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+
+图中其他断点：
+
+- 第 4 步：[AuthorizationEndpoint.updateAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L356)。
+- 第 6 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
 
 ## 关键判断与应用处理
 

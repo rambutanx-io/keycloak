@@ -1,10 +1,10 @@
 # 69｜出示数字凭证完成登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用允许用户用数字钱包证明特定属性或身份**
 
-- 入口：`O/auth` → OID4VP 代理入口与 `direct_post`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` → OID4VP 代理入口与 `direct_post`。
 - 前提：实验性 OID4VP，配置可信签发方、请求的数据项、客户端标识和本地用户映射。
 - 结果：验证方接受钱包出示结果，再继续本域登录。
 
@@ -19,27 +19,40 @@ sequenceDiagram
     participant K as Keycloak
     participant L as 钱包
     W-->>B: 应用发起登录，选择钱包提供商
-    B->>K: 开始代理登录
-    K-->>B: 提供钱包链接或二维码与当前事务
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>通过 kc_idp_hint 选择钱包提供商
+    K-->>B: 303 转入所选提供商的代理入口
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/login<br/>IdentityBrokerService.performLogin()<br/>关联本次浏览器认证会话
+    K-->>B: OID4VPIdentityProvider.performLogin()<br/>展示同设备链接或跨设备二维码
     U->>L: 选择钱包并发起出示
-    L->>K: GET R/broker/{alias}/endpoint/request-object/{state}
+    L->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/request-object/{state}<br/>OID4VPIdentityProviderEndpoint.requestObject()<br/>按钱包收到的 request_uri 获取请求对象
     K-->>L: 返回本次请求对象，包含查询和响应要求
     L-->>U: 展示需要披露的信息并征求确认
     alt 用户同意
-        L->>K: POST R/broker/{alias}/endpoint，提交相应呈现结果
-        K->>K: 按模式解密并验证签发者、请求关联和凭证证明
-        K-->>L: 返回与交互模式匹配的响应
+        L->>K: POST /realms/{realm}/broker/{provider_alias}/endpoint<br/>OID4VPIdentityProviderEndpoint.directPost()<br/>提交 direct_post 或 direct_post.jwt 响应
+        K->>K: OID4VPIdentityProviderEndpoint.verifyPresentations()<br/>校验后暂存结果，钱包不直接完成浏览器登录
+        K-->>L: 同设备时返回继续地址，跨设备时由原页面轮询
         opt 跨设备模式
-            B->>K: 查询当前代理事务的 status
-            K-->>B: 提示可以继续或仍在等待
+            B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/status<br/>OID4VPIdentityProviderEndpoint.status()<br/>原浏览器带 state 检查进度
+            K-->>B: 返回 pending、complete 及适用的后续地址
         end
-        B->>K: 通过协议提供的完成入口继续登录
-        K-->>B: 通过账号关联和后续检查后回调应用
-        B->>W: 交付本域登录结果
+        B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/complete-auth<br/>OID4VPIdentityProviderEndpoint.completeAuth()<br/>原浏览器按返回地址携带 state 和 response_code
+        K-->>B: IdentityBrokerService.authenticated()<br/>完成账号关联及后续验证后 302 回应用
+        B->>W: GET /callback（应用示例），交付本域登录结果
     else 用户拒绝或请求到期
         K-->>B: 结束或提示重试，不产生成功身份结果
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [IdentityProviderAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/IdentityProviderAuthenticator.java#L51) |
+| 4 | `GET /realms/{realm}/broker/{provider_alias}/login` | [IdentityBrokerService.performLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L409) → [OID4VPIdentityProvider.performLogin()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProvider.java#L101) |
+| 7 | `GET /realms/{realm}/broker/{provider_alias}/endpoint/request-object/{state}` | [OID4VPIdentityProviderEndpoint.requestObject()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L139) |
+| 10 | `POST /realms/{realm}/broker/{provider_alias}/endpoint` | [OID4VPIdentityProviderEndpoint.directPost()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L161) → [OID4VPIdentityProviderEndpoint.verifyPresentations()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L428) |
+| 13 | `GET /realms/{realm}/broker/{provider_alias}/endpoint/status` | [OID4VPIdentityProviderEndpoint.status()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L254) |
+| 15 | `GET /realms/{realm}/broker/{provider_alias}/endpoint/complete-auth` | [OID4VPIdentityProviderEndpoint.completeAuth()](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L288) → [IdentityBrokerService.authenticated()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L722) |
 
 ## 关键判断与应用处理
 

@@ -1,6 +1,6 @@
 # 45｜后通道注销通知与上游退出联动
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用服务器需要在浏览器不可用时也能收到身份系统的退出通知**
 
@@ -19,13 +19,13 @@ sequenceDiagram
     participant R as 下游应用
     participant E as 应用会话
     opt 注销由受信的上游 IdP 发起
-        I->>K: POST 应用于本代理的后通道端点，携带 logout_token
-        K->>K: 验证上游签名、受众、事件与关联主体
+        I->>K: POST /realms/{realm}/protocol/openid-connect/logout/backchannel-logout<br/>LogoutEndpoint.backchannelLogout()<br/>上游提交 logout_token
+        K->>K: TokenManager.verifyLogoutToken()<br/>验证上游签名、受众和事件语义
     end
     K->>S: 定位应终止的用户和客户端会话
     loop 对已配置的下游应用
-        K->>K: 为该客户端构造签名 Logout Token
-        K->>R: POST 客户端登记的后通道地址
+        K->>K: OIDCLoginProtocol.backchannelLogout()<br/>选择下游应用配置的注销方式
+        K->>R: POST {应用登记的后通道注销地址}<br/>ResourceAdminManager.logoutClientSessionWithBackchannelLogoutUrl()<br/>表单携带本次 logout_token
         R->>R: 验证令牌用途、签名、issuer、audience 和会话线索
         alt 合法通知
             R->>E: 清理匹配的本地会话或幂等确认已不存在
@@ -38,10 +38,16 @@ sequenceDiagram
     K->>S: 完成本次服务器端注销处理
 ```
 
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /realms/{realm}/protocol/openid-connect/logout/backchannel-logout` | [LogoutEndpoint.backchannelLogout()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L608) → [TokenManager.verifyLogoutToken()](../../services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java#L1667) |
+
 ## 关键判断与应用处理
 
 图中下游通知方向为 Keycloak 到应用。
-Keycloak 作为代理接收上游通知时，入口则可能是 `POST O/logout/backchannel-logout`。
+Keycloak 作为代理接收上游通知时，入口则可能是 `POST /realms/{realm}/protocol/openid-connect/logout/backchannel-logout`。
 Logout Token 不是可调用业务 API 的 Access Token，通知失败需要可观测的处置策略。
 
 ## 源码与验证

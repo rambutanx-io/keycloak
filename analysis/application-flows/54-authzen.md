@@ -1,10 +1,10 @@
 # 54｜AuthZEN 服务端实时权限判断
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **业务 API 想询问某用户此刻能否执行目标操作**
 
-- 入口：`POST R/authzen/access/v1/evaluation`。
+- 入口：`POST /realms/{realm}/authzen/access/v1/evaluation`。
 - 前提：实验特性 AUTHZEN 已开启，调用方有权执行评估，已配置资源、范围、策略和权限。
 - 结果：获得 `decision`，由调用方执行允许或拒绝。
 
@@ -18,11 +18,15 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant DB as 业务数据
-    C->>A: 请求审批订单
+    C->>A: POST /orders/{id}/approve（业务 API 示例）
     A->>A: 校验访问身份并从可信数据确定租户和目标资源
-    A->>K: 以获准客户端提交 subject、resource、action、context
-    K->>K: 验证调用者和请求结构
-    K->>S: 查对应资源、操作范围和约束策略
+    alt 单项评估
+        A->>K: POST /realms/{realm}/authzen/access/v1/evaluation<br/>AuthZenResource.evaluate()<br/>发送 subject、resource、action、context
+    else 多项评估
+        A->>K: POST /realms/{realm}/authzen/access/v1/evaluations<br/>AuthZenResource.evaluations()<br/>提交多个请求，逐项处理 decision
+    end
+    K->>K: AuthZenResource.authenticateClient()<br/>核验调用方，不将其与被评估主体混淆
+    K->>S: AuthZenResource.evaluateSingle()<br/>查资源、范围与策略，按上下文评估
     S-->>K: 返回评估所需模型
     K-->>A: 返回 decision 或调用错误
     alt 具备可验证的允许结果
@@ -33,6 +37,17 @@ sequenceDiagram
         A-->>C: 拒绝或报告暂不可用，不执行写入
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/authzen/access/v1/evaluation` | [AuthZenResource.evaluate()](../../authzen/services/src/main/java/org/keycloak/authorization/authzen/AuthZenResource.java#L83) → [AuthZenResource.evaluateSingle()](../../authzen/services/src/main/java/org/keycloak/authorization/authzen/AuthZenResource.java#L149) |
+| 4 | `POST /realms/{realm}/authzen/access/v1/evaluations` | [AuthZenResource.evaluations()](../../authzen/services/src/main/java/org/keycloak/authorization/authzen/AuthZenResource.java#L92) → [AuthZenResource.evaluateSingle()](../../authzen/services/src/main/java/org/keycloak/authorization/authzen/AuthZenResource.java#L149) |
+
+图中其他断点：
+
+- 第 5 步：[AuthZenResource.authenticateClient()](../../authzen/services/src/main/java/org/keycloak/authorization/authzen/AuthZenResource.java#L136)。
 
 ## 关键判断与应用处理
 

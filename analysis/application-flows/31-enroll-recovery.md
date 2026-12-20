@@ -1,6 +1,6 @@
 # 31｜生成并保存恢复码
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户为认证器丢失提前准备备用登录方式**
 
@@ -19,20 +19,30 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     W-->>B: 跳转到带恢复码动作的授权请求
-    B->>K: 开始或恢复登录
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_RECOVERY_AUTHN_CODES
     K->>S: 检查动作要求与当前身份
+    K-->>B: 302 至恢复码动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>请求登记页面
     K-->>B: 显示恢复码和确认说明
     U->>B: 保存到个人安全位置后确认
-    B->>K: POST 当前动作表单
-    K->>K: 对照认证会话内的生成状态
+    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交保存确认
+    K->>K: RecoveryAuthnCodesAction.processAction()<br/>对照本次认证会话的生成状态
     alt 未通过校验
         K-->>B: 再次展示登记页面
     else 校验通过
         K->>S: 创建恢复码凭据并清理临时材料
         K-->>B: 继续原授权流程
-        B->>W: 传递动作状态，不传递恢复码
+        B->>W: GET /callback（应用示例）<br/>只传动作状态，不携带恢复码
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 5 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [RecoveryAuthnCodesAction.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/RecoveryAuthnCodesAction.java#L104) |
+| 8 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [RecoveryAuthnCodesAction.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/RecoveryAuthnCodesAction.java#L110) |
 
 ## 关键判断与应用处理
 

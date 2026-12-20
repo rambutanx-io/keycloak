@@ -1,10 +1,10 @@
 # 06｜跨应用单点登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **同一浏览器已登录应用 A，访问 B 时如何免输密码？**
 
-- 入口：应用 B 再发 `GET O/auth`。
+- 入口：应用 B 再发 `GET /realms/{realm}/protocol/openid-connect/auth`。
 - 前提：A、B 位于同一 Realm 的信任范围，浏览器保留有效身份 Cookie，B 允许复用本次认证等级。
 - 结果：B 获得自己的授权码和应用会话。
 
@@ -20,26 +20,28 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>B: 已通过应用 A 登录
-    B->>AS: 使用 A 自己的会话访问页面
+    B->>AS: GET /home（应用 A 示例），使用 A 的本地会话
     AS-->>B: 页面中提供应用 B 链接
-    B->>BS: 打开 B，尚无 B 的本地会话
-    BS-->>B: 302 到 O/auth，使用 B 的 client_id、回调和新事务
-    B->>K: 携带 Keycloak 身份 Cookie 发起 B 的请求
-    K->>S: 验证用户会话与 B 所需认证等级
+    B->>BS: GET /reports（应用 B 示例），尚无 B 的会话
+    BS-->>B: 302 到授权端点，使用 B 的 client_id、回调和新事务
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>携带身份 Cookie 和应用 B 的授权参数
+    K->>S: AuthenticationManager.authenticateIdentityCookie()<br/>验证本域身份，评估 B 的认证要求
     alt 身份失效或强度不足
         K-->>B: 要求登录或追加验证
-        B->>K: 完成验证
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前认证步骤
     else 可直接复用
-        K->>K: 关联现有用户会话，无需密码页
+        K->>K: CookieAuthenticator.authenticate()<br/>复用用户会话，无需重新输入密码
     end
     opt B 还需要独立同意
+        K-->>B: 302 转到同意步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
         K-->>B: 显示 B 请求的范围
-        B->>K: 用户同意
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>允许应用 B 访问相应范围
     end
-    K->>S: 建立或复用 B 的客户端会话
-    K-->>B: 返回 B 的授权码
-    B->>BS: 访问 B 回调并提交结果
-    BS->>K: 使用 B 的凭据和 verifier 换码
+    K->>S: TokenManager.attachAuthenticationSession()<br/>建立或复用 B 的客户端会话
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回 B 的授权码
+    B->>BS: GET /callback（应用 B 示例），提交结果
+    BS->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用 B 的客户端认证和 verifier 换码
     K-->>BS: 为 B 签发令牌
     BS-->>B: 建立 B 的本地会话
 ```
@@ -57,16 +59,16 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 用户会话
     U->>B: 在登录表单选择记住我
-    B->>K: 提交本次登录表单
-    K->>S: 认证成功，按本次选择记录 Remember Me 状态
-    K-->>B: 按 Realm 的期限设置身份 Cookie，另保存用户名提示
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>包含 rememberMe 的表单
+    K->>S: AuthenticationProcessor.attachSession()<br/>认证成功后记录本次 Remember Me 选择
+    K-->>B: AuthenticationManager.createLoginCookie()<br/>按配置写入身份 Cookie，另保存用户名提示
     Note over U,S: 用户关闭浏览器，之后重新进入另一个应用
-    B->>K: 发起新的 OIDC 授权请求，携带浏览器仍保留的 Cookie
-    K->>S: 核对用户会话、空闲时间、最长时间与本次认证要求
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>新请求携带浏览器保留的 Cookie
+    K->>S: AuthenticationManager.isSessionValid()<br/>检查空闲和最长时限，另核对本次认证要求
     alt 身份有效且无需额外交互
-        K-->>B: 复用身份，按新应用要求完成授权
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>复用身份，满足条件后 302 回新应用
     else 已过期、身份 Cookie 不可用或必须重新验证
-        K-->>B: 转入正常认证，可按配置预填用户名
+        K-->>B: UsernamePasswordForm.authenticate()<br/>转入表单认证，可按配置预填用户名
         U->>B: 仍须完成本次身份验证
     end
 ```
@@ -74,6 +76,27 @@ sequenceDiagram
 [身份 Cookie 写入](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L940) 和[用户名提示写入](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L959) 是两段独立逻辑。
 对照 [登录并记住用户](../../tests/base/src/test/java/org/keycloak/tests/forms/LoginTest.java#L612)、[空闲超时](../../tests/base/src/test/java/org/keycloak/tests/forms/LoginTest.java#L981) 与 [最长会话期限](../../tests/base/src/test/java/org/keycloak/tests/forms/LoginTest.java#L1016)。
 此功能仍是浏览器登录，不是允许后台代表用户执行任务的 [离线授权](39-offline.md)。
+
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.6 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointBase.handleBrowserAuthenticationRequest()](../../services/src/main/java/org/keycloak/protocol/AuthorizationEndpointBase.java#L109) → [CookieAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/CookieAuthenticator.java#L54) |
+| 1.9 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 1.12 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 1.14 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) |
+| 1.18 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+| 2.2 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 2.5 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [CookieAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/CookieAuthenticator.java#L54) |
+
+图中其他断点：
+
+- 第 1.7 步：[AuthenticationManager.authenticateIdentityCookie()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1007)。
+- 第 1.16、2.7 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
+- 第 2.3 步：[AuthenticationProcessor.attachSession()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1159)。
+- 第 2.4 步：[AuthenticationManager.createLoginCookie()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L940)。
+- 第 2.6 步：[AuthenticationManager.isSessionValid()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L209)。
+- 第 2.8 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
 
 ## 关键判断与应用处理
 

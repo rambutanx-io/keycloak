@@ -1,10 +1,10 @@
 # 38｜在线刷新与会话失效
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **访问令牌临近过期，怎样无须反复弹出登录页？**
 
-- 入口：`POST O/token` + `grant_type=refresh_token`。
+- 入口：`POST /realms/{realm}/protocol/openid-connect/token` + `grant_type=refresh_token`。
 - 前提：客户端持有允许使用的刷新令牌，在线用户和客户端会话仍需有效。
 - 结果：签发新令牌，或结束本地刷新流程。
 
@@ -19,9 +19,11 @@ sequenceDiagram
     participant A as 业务 API
     C->>C: 在发送请求前判断访问令牌已临近过期
     C->>C: 同一会话合并并发刷新请求
-    C->>K: POST O/token，refresh_token 和适用客户端认证
-    K->>K: 选择 RefreshTokenGrantType 并验证刷新令牌
-    K->>S: 查询用户、客户端会话、状态与范围
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，附刷新令牌和客户端认证
+    K->>K: TokenManager.verifyRefreshToken()<br/>核验原刷新令牌，选择合适的 Provider
+    K->>K: AbstractRefreshTokenProvider.refreshAccessToken()<br/>默认 Provider 进入会话和刷新资格检查
+    K->>S: TokenManager.validateToken()<br/>核对在线用户会话与客户端关联
+    K->>S: AuthenticationManager.isClientSessionValid()<br/>检查对应的客户端会话有效期
     alt 刷新资格已丧失
         K-->>C: 返回 invalid_grant 等终止性错误
         C->>C: 停止复用本次凭据并按需重新授权
@@ -29,10 +31,20 @@ sequenceDiagram
         K->>S: 按策略更新会话活动和刷新状态
         K-->>C: 返回新 Access Token 及可能轮换的 Refresh Token
         C->>C: 安全替换令牌集，释放等待请求
-        C->>A: 使用新令牌调用业务接口
+        C->>A: GET /orders（业务 API 示例），使用新令牌
         A-->>C: 返回业务响应
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [RefreshTokenGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/RefreshTokenGrantType.java#L56) → [TokenManager.verifyRefreshToken()](../../services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java#L387) |
+
+图中其他断点：
+
+- 第 5 步：[AbstractRefreshTokenProvider.refreshAccessToken()](../../services/src/main/java/org/keycloak/protocol/oidc/refresh/AbstractRefreshTokenProvider.java#L62)。
 
 ## 关键判断与应用处理
 

@@ -1,10 +1,10 @@
 # 09｜首次授权、增量授权与用户拒绝
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **第三方应用新增邮箱访问范围，用户能否拒绝？**
 
-- 入口：`O/auth` 的 `scope`，可含 `prompt=consent`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` 的 `scope`，可含 `prompt=consent`。
 - 前提：客户端和范围正确配置同意要求及展示文字，用户知道正在授权哪个应用。
 - 结果：同意后继续授权，拒绝时不颁发本次授权码。
 
@@ -18,25 +18,27 @@ sequenceDiagram
     participant W as 应用后端
     participant K as Keycloak
     participant S as 会话与用户存储
-    W-->>B: 302 到 O/auth，请求 openid profile email
-    B->>K: 提交授权请求并建立或复用身份
-    K->>S: 读取本次有效范围和既有同意
+    W-->>B: 302 到授权端点，请求 openid profile email
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交授权请求，假设已有 SSO
+    K->>S: AuthenticationManager.nextRequiredAction()<br/>核对必需动作、当前范围与既有同意
     alt 本次需要展示同意页
-        K-->>B: 展示应用与待批准的数据范围
+        K-->>B: 302 转向同意步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        K-->>B: AuthenticationManager.getClientScopesToApproveOnConsentScreen()<br/>显示应用与待批准的数据范围
         U->>B: 决定接受或拒绝
-        B->>K: POST L/consent，提交页面给出的交互上下文
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交表单上下文与选择
     else 无需新增同意
-        K->>K: 沿用有效的已有授权
+        K->>K: AuthenticationManager.getEffectiveGrantedConsent()<br/>沿用有效的已有授权
     end
     alt 用户拒绝
-        K-->>B: 回调 access_denied 和本次 state
-        B->>W: 交付错误，应用停止依赖该授权的功能
+        K-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied 和 state
+        B->>W: GET /callback（应用示例），处理 error 与 state
     else 用户接受或已有同意
-        K->>S: 按需保存或更新授予范围
-        K-->>B: 重定向回调并附授权码
-        B->>W: 交付授权结果
-        W->>K: POST O/token
-        K->>S: 核对已授予范围仍然可用
+        K->>S: UserConsentManager.updateConsent()<br/>仅在确有新增持久范围时更新
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 重定向回调并附授权码
+        B->>W: GET /callback（应用示例），交付授权结果
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code
+        K->>S: TokenManager.verifyConsentStillAvailable()<br/>核对已授予范围仍可用
         K-->>W: 返回获准的令牌集或范围错误
     end
 ```
@@ -53,30 +55,34 @@ sequenceDiagram
     participant M as AuthenticationManager
     participant L as LoginActionsService
     participant S as 用户同意存储
+    participant W as 应用后端
     participant T as 授权码 Grant
-    M->>M: 先处理比同意更早的必需动作
-    M->>S: 读取当前用户与客户端的既有同意
-    M->>M: 计算本次有效且应展示的待批准范围
+    M->>M: AuthenticationManager.nextRequiredAction()<br/>先处理优先执行的其他必需动作
+    M->>S: AuthenticationManager.getEffectiveGrantedConsent()<br/>读取适用的既有同意
+    M->>M: AuthenticationManager.getClientScopesToApproveOnConsentScreen()<br/>计算需要展示的范围
     alt 无待批准范围且不必再确认
         M-->>B: 按原协议继续
     else 需要用户选择
-        M-->>B: 渲染 login-oauth-grant.ftl
-        B->>L: POST L/consent，带本次表单上下文
-        L->>L: 校验会话和当前 OAUTH_GRANT 动作
+        M-->>B: AuthenticationManager.redirectToRequiredActions()<br/>302 转向同意步骤
+        B->>L: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        L-->>B: 200 login-oauth-grant.ftl
+        B->>L: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>带当前表单上下文
+        L->>L: SessionCodeChecks.verifyRequiredAction()<br/>校验会话和当前 OAUTH_GRANT 动作
         alt 用户取消
-            L-->>B: 回调 access_denied，不追加同意
+            L-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied，不追加同意
         else 用户同意
-            L->>S: 读取或创建用户对本应用的同意对象
-            L->>L: 区分可持久授予和每次都需确认的范围
+            L->>S: UserConsentManager.getConsentByClient()<br/>读取或创建用户对本应用的同意
+            L->>L: LoginActionsService.checkGranted()<br/>区分持久授权与每次都需确认的范围
             opt 存在新授予的可保存范围
-                L->>S: 更新获准范围
+                L->>S: UserConsentManager.updateConsent()<br/>更新获准范围
             end
-            L->>M: 挂接会话后按协议完成授权
-            M-->>B: 给应用的回调带授权码
+            L->>M: AuthenticationManager.redirectAfterSuccessfulFlow()<br/>挂接会话后交给具体协议
+            M-->>B: OIDCLoginProtocol.authenticated()<br/>302 给应用的回调带授权码
         end
     end
     opt 应用已经收到 code 并发起换码
-        T->>S: 重新核实授权所需的同意仍可用
+        W->>T: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code
+        T->>S: TokenManager.verifyConsentStillAvailable()<br/>核对换码时的状态
         S-->>T: 返回当前状态，决定是否继续签发
     end
 ```
@@ -90,7 +96,29 @@ sequenceDiagram
 | 设备验证 | 需要向用户展示设备授权，即使没有新增范围也可能需要确认 |
 
 实现定位：[选择下一个动作](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1225) → [临时忽略已有同意](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1260) → [区分持久同意与本次确认](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1046) → [换码时重新检查](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L229)。
-`L/consent` 处理的是 Keycloak 已有认证事务里的表单，应用不能直接调用它替用户批准权限。
+`/realms/{realm}/login-actions/consent` 处理的是 Keycloak 已有认证事务里的表单，应用不能直接调用它替用户批准权限。
+
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 1.5、2.6 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 1.8、2.8 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) → [LoginActionsService.checkGranted()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1046) |
+| 1.15 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+| 2.16 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) → [TokenManager.verifyConsentStillAvailable()](../../services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java#L916) |
+
+图中其他断点：
+
+- 第 1.3、2.1 步：[AuthenticationManager.nextRequiredAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1225)。
+- 第 1.9、2.2 步：[AuthenticationManager.getEffectiveGrantedConsent()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1260)。
+- 第 1.10、2.10 步：[OIDCLoginProtocol.sendError()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L390)。
+- 第 1.12、2.13 步：[UserConsentManager.updateConsent()](../../services/src/main/java/org/keycloak/services/managers/UserConsentManager.java#L128)。
+- 第 1.13、2.15 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
+- 第 2.5 步：[AuthenticationManager.redirectToRequiredActions()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1128)。
+- 第 2.9 步：[SessionCodeChecks.verifyRequiredAction()](../../services/src/main/java/org/keycloak/services/resources/SessionCodeChecks.java#L405)。
+- 第 2.11 步：[UserConsentManager.getConsentByClient()](../../services/src/main/java/org/keycloak/services/managers/UserConsentManager.java#L94)。
+- 第 2.14 步：[AuthenticationManager.redirectAfterSuccessfulFlow()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1029)。
 
 ## 关键判断与应用处理
 

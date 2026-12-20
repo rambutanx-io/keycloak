@@ -1,10 +1,10 @@
 # 76｜应用跳转账户中心与自助修改
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **业务系统不自建个人中心，让用户到 Keycloak 查看和维护资料**
 
-- 入口：浏览器打开 `R/account/`，账户应用读取 Account API。
+- 入口：浏览器打开 `/realms/{realm}/account/`，账户应用读取 Account API。
 - 前提：账户控制台、Account API 与目标功能启用，用户拥有相应账户权限。
 - 结果：在当前用户的权限范围内查看或修改资料。
 
@@ -20,22 +20,38 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 点击个人中心
     AP->>B: 导航到受信的账户控制台地址
-    B->>K: GET R/account/，请求 HTML
-    K-->>B: 返回账户应用外壳与环境配置
+    B->>K: GET /realms/{realm}/account/<br/>AccountConsole.getMainPage()<br/>Accept: text/html，请求控制台页面
+    K-->>B: AccountConsole.getMainPage()<br/>200 HTML 应用外壳与环境配置
     opt 账户应用没有有效登录
-        B->>K: 由账户客户端发起自己的 OIDC 授权
-        K-->>B: 按 SSO 状态返回登录交互或授权结果
-        B->>K: 由账户客户端完成换码
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>由账户客户端发起新的授权请求
+        K-->>B: 按当前 SSO 状态要求交互或直接回调
+        opt 需要交互
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交登录表单
+            K-->>B: 302 回到登记的控制台地址
+        end
+        B->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>账户客户端使用自己的 code 和 verifier
     end
-    B->>K: GET R/account，Accept 为 application/json，带账户访问凭据
-    K->>S: 读取当前用户和可见资料元数据
+    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>Accept: application/json，带账户访问令牌
+    K->>S: AccountRestService.account()<br/>读取用户及可见资料元数据
     K-->>B: 返回允许的字段及限制
     U->>B: 修改允许更新的资料
-    B->>K: POST R/account，提交 JSON
-    K->>S: 通过用户资料规则与存储层写入
+    B->>K: POST /realms/{realm}/account<br/>AccountRestService.updateAccount()<br/>Content-Type: application/json
+    K->>S: AccountRestService.updateAccount()<br/>校验 User Profile 字段权限与写入条件
     K-->>B: 返回 204 或字段校验错误
-    B->>K: 保存成功后重新读取资料
+    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>保存后重新读取资料
+    K-->>B: 200 返回当前用户允许查看的数据
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/account/` | [AccountLoader.getAccountService()](../../services/src/main/java/org/keycloak/services/resources/account/AccountLoader.java#L75) → [AccountConsole.getMainPage()](../../services/src/main/java/org/keycloak/services/resources/account/AccountConsole.java#L109) |
+| 5 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 7 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 9 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+| 10、17 | `GET /realms/{realm}/account` | [AccountLoader.getAccountService()](../../services/src/main/java/org/keycloak/services/resources/account/AccountLoader.java#L75) → [AccountRestService.account()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L138) |
+| 14 | `POST /realms/{realm}/account` | [AccountLoader.getAccountService()](../../services/src/main/java/org/keycloak/services/resources/account/AccountLoader.java#L75) → [AccountRestService.updateAccount()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L158) |
 
 ## 关键判断与应用处理
 

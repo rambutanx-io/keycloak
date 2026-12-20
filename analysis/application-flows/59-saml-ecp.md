@@ -1,10 +1,10 @@
 # 59｜SAML ECP 非浏览器场景
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **支持增强客户端规范的企业终端如何取得 SAML 身份结果？**
 
-- 入口：SOAP `POST R/protocol/saml`。
+- 入口：SOAP `POST /realms/{realm}/protocol/saml`。
 - 前提：部署和终端均支持该 Profile，客户端、消息签名与 ECP 认证流程已配置。
 - 结果：增强客户端中转 SAML 结果，由 SP 验证。
 
@@ -17,22 +17,32 @@ sequenceDiagram
     participant RP as SAML 应用
     participant K as Keycloak
     participant S as 会话与用户存储
-    C->>RP: 请求资源并表明支持增强客户端交互
+    C->>RP: GET /reports（SP 示例）<br/>声明支持 PAOS / ECP
     RP-->>C: 返回用于认证的 SAML 请求与接收服务信息
     C->>C: 选择受信 IdP，保存请求上下文
-    C->>K: 向 SAML 端点提交 SOAP 请求及适用的认证材料
-    K->>K: 选择 SOAP 或 ECP 处理逻辑并验证协议要求
-    K->>S: 认证用户并建立所需上下文
+    C->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.soapBinding()<br/>SOAP 请求，Content-Type 为 application/soap+xml 或 text/xml
+    K->>K: SamlEcpProfileService.authenticate()<br/>解析 SOAP，检查客户端是否允许 ECP
+    K->>S: SamlEcpProfileService.newBrowserAuthentication()<br/>被动认证，标记为临时用户会话
     alt 请求或认证不符合配置
         K-->>C: 返回错误或 SOAP Fault
         C->>C: 放弃本次访问
     else 生成身份响应
-        K-->>C: 通过 SOAP 返回 SAML 结果
+        K-->>C: 返回包含 SAML 结果与响应接收地址的 SOAP 消息
         C->>C: 检查目标接收服务与原上下文
-        C->>RP: 将响应交给约定的接收地址
+        C->>RP: POST {SP 的响应接收地址}（配置地址）<br/>转发经过确认的响应
         RP-->>C: 验证断言后允许访问或拒绝
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `POST /realms/{realm}/protocol/saml` | [SamlService.soapBinding()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1268) → [SamlEcpProfileService.authenticate()](../../services/src/main/java/org/keycloak/protocol/saml/profile/ecp/SamlEcpProfileService.java#L69) |
+
+图中其他断点：
+
+- 第 6 步：[SamlEcpProfileService.newBrowserAuthentication()](../../services/src/main/java/org/keycloak/protocol/saml/profile/ecp/SamlEcpProfileService.java#L126)。
 
 ## 关键判断与应用处理
 

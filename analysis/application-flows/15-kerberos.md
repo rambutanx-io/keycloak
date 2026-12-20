@@ -1,10 +1,10 @@
 # 15｜企业桌面单点登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **员工已经登录企业桌面，浏览器能否静默完成域身份验证？**
 
-- 入口：`O/auth` → HTTP Negotiate。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` → HTTP Negotiate。
 - 前提：已配置 Kerberos 或 LDAP 集成、服务主体、浏览器协商策略及 Browser Flow 的 SPNEGO 执行项。
 - 结果：Kerberos 主体映射为 Keycloak 用户。
 
@@ -19,21 +19,33 @@ sequenceDiagram
     participant KD as Kerberos 服务
     participant S as 会话与用户存储
     U->>B: 从桌面打开应用并被引导至 Keycloak
-    B->>K: GET O/auth
-    K-->>B: 返回 WWW-Authenticate Negotiate 挑战
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>普通浏览器授权请求
+    K-->>B: SpnegoAuthenticator.challengeNegotiation()<br/>401 WWW-Authenticate: Negotiate
     alt 浏览器具备相应域身份
         B->>KD: 通过操作系统取得或复用服务票据
         KD-->>B: 返回可用于目标服务的票据结果
-        B->>K: 携带 Negotiate 认证数据继续请求
-        K->>K: 通过服务端 GSS 上下文验证
-        K->>S: 查找或映射 Kerberos 主体
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>带 Authorization: Negotiate 重试受挑战的原地址
+        K->>K: SPNEGOAuthenticator.establishContext()<br/>通过 GSS 上下文验证
+        K->>S: KerberosFederationProvider.findOrCreateAuthenticatedUser()<br/>查找或映射 Kerberos 主体
         S-->>K: 对应的 Realm 用户
         K-->>B: 按流程继续额外验证或返回应用
     else 浏览器不具备协商条件
-        B->>K: 进入配置允许的替代步骤
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>可选 SPNEGO 挑战页提交备用表单
         K-->>B: 显示表单或终止登录
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [SpnegoAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/SpnegoAuthenticator.java#L64) |
+| 6 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [SpnegoAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/SpnegoAuthenticator.java#L64) → [UserStorageManager.getUserByCredential()](../../model/storage-private/src/main/java/org/keycloak/storage/UserStorageManager.java#L226) |
+| 11 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [SpnegoAuthenticator.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/SpnegoAuthenticator.java#L58) |
+
+图中其他断点：
+
+- 第 3 步：[SpnegoAuthenticator.challengeNegotiation()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/SpnegoAuthenticator.java#L127)。
 
 ## 关键判断与应用处理
 

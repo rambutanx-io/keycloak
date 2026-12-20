@@ -1,6 +1,6 @@
 # 23｜注册后验证邮箱与主动重发
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户刚注册或应用要求确认当前邮箱所有权**
 
@@ -18,28 +18,49 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant M as 邮箱
-    B->>K: 完成注册或带 VERIFY_EMAIL 的授权请求
-    K->>S: 读取账号和邮箱验证状态
+    alt 注册流程中自动触发
+        B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>注册提交后检查验证要求
+    else 由应用主动请求
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=VERIFY_EMAIL
+    end
+    K->>S: VerifyEmail.evaluateTriggers()<br/>检查邮箱与动作状态
     alt 已验证或无需执行
         K-->>B: 按当前会话继续或提示重新进入
     else 仍需验证
+        K-->>B: 302 转入邮箱验证动作
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL
         opt 需要用户主动发信
             K-->>B: 显示验证页与发送操作
-            B->>K: POST L/required-action
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>按 AIA 页面操作发信或重发
         end
-        K->>M: 发送有时效的邮箱验证链接
+        K->>M: VerifyEmail.sendVerifyEmail()<br/>通过邮件提供商投递带时限的验证链接
         M-->>U: 收到邮件
         U->>B: 打开链接
-        B->>K: GET L/action-token，携带邮件中的动作令牌
-        K->>K: 验证用途、有效期、用户和目标邮箱
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件链接中的 key
+        K->>K: VerifyEmailActionTokenHandler.handleToken()<br/>核对用途、用户与目标邮箱
         opt 新认证会话需确认
             K-->>B: 显示确认页
-            B->>K: 确认继续验证
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页提供的新 actionUri
         end
         K->>S: 成功时更新验证状态并移除对应待办
         K-->>B: 恢复认证或显示结果，失效时提示重新申请
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /realms/{realm}/login-actions/registration` | [LoginActionsService.processRegister()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L806) → [RegistrationUserCreation.success()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationUserCreation.java#L138) |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 6 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [VerifyEmail.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L98) |
+| 8 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [VerifyEmail.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L156) |
+| 12、15 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [VerifyEmailActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/verifyemail/VerifyEmailActionTokenHandler.java#L82) |
+
+图中其他断点：
+
+- 第 3 步：[VerifyEmail.evaluateTriggers()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L76)。
+- 第 9 步：[VerifyEmail.sendVerifyEmail()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L224)。
 
 ## 关键判断与应用处理
 

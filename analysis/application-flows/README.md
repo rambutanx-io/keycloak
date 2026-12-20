@@ -7,7 +7,9 @@
 以下 **80 个场景** 每项链接到一篇独立说明，每篇都有带步骤编号的 Mermaid 时序图。
 登录、同意、注册和找回密码等主线还单独拆解了服务端内部时序。
 按用户或应用这一次想完成的事情划分，不按接口数量计数：一个 `O/auth` 端点能进入登录、注册、重新认证或账号操作，同一次登录也可串联多篇。
-`R` 是 `/realms/{realm}`，`O` 是 `R/protocol/openid-connect`，`L` 是 `R/login-actions`，实际地址以部署的可信 issuer 和发现文档为准。
+场景清单中 `R` 是 `/realms/{realm}`，`O` 是 `R/protocol/openid-connect`，`L` 是 `R/login-actions`。
+打开分篇后，直接在箭头上读 **HTTP 方法、完整路径和 Keycloak 处理方法**，再按步骤编号去「HTTP 请求与源码断点」表中打开对应 Java 源码。
+例如 [Web 登录](03-web-code.md) 的第一张图里，第 5 步开始授权，第 10 步提交登录表单，第 22 步才由应用后端换码。
 
 | 如果要设计这个功能 | 首先跟读 | 接着检查 |
 | --- | --- | --- |
@@ -178,9 +180,33 @@
 ## 二、读图约定与一次完整登录
 
 实线箭头表示发起动作，虚线箭头表示结果、页面或重定向，`alt` 是互斥分支，`opt` 是按条件执行，`loop` 是重复交互，`par` 表示可能并行的参与方。
-浏览器收到 302 后再访问目标地址，图里的两条箭头不代表 Keycloak 服务器直接请求了应用的回调。
+浏览器收到 302 或 303 后再访问目标地址，图里的两条箭头不代表 Keycloak 服务器直接请求了应用的回调。
 `应用`、`浏览器`、`SPA` 是逻辑角色，可能运行在同一设备；`会话与用户存储` 是模型操作的合称，而非每次都会访问同一张数据库表。
-图中省略的 HTTP 头、返回码和中间重定向不构成协议豁免，认证动作页以服务端生成的链接和 form action 为准。
+
+### 从箭头定位到 Java 方法
+
+| 图上看到的内容 | 怎么读 |
+| --- | --- |
+| `POST /realms/{realm}/login-actions/authenticate` | 方法与路径相对于 Keycloak 的 HTTP 根路径；若根路径为 `/auth`、Realm 为 `corp`，实际路径是 `/auth/realms/corp/login-actions/authenticate` |
+| `LoginActionsService.authenticateForm()` | 接收这次表单 POST 的 JAX-RS 方法；后续实际执行的验证器还取决于流程绑定和当前执行项 |
+| `TokenEndpoint.processGrantRequest()` → `AuthorizationCodeGrantType.process()` | 同一次 HTTP 请求内部的分派，不是两次网络请求；换成 `grant_type=refresh_token` 则进入 `RefreshTokenGrantType.process()` |
+| `GET /callback（应用示例）` 或 `POST {上游 token_endpoint}` | 目标分别由业务应用或上游提供商配置，不是本域 Keycloak 的固定接口 |
+| 断点表中的 `1.10`、`2.6` | 第一张图第 10 步、第二张图第 6 步；只有一张图时直接使用步骤号 |
+
+断点表中的箭头串起值得停下来的方法，省略了部分中间调用，不表示每个分支都执行整条链。
+图中没有列出所有查询参数、请求头和重定向，登录页提交必须使用当前页面生成的 `form action`，不能只复制路径。
+例如密码和 OTP 都可能提交到 [同一个 POST 入口](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407)，要结合 `tab_id`、`execution` 和本次 `session_code` 区分步骤。
+
+### 为什么相同路径会进入不同的类？
+
+| 路径 | 先看哪里 | 再看什么 |
+| --- | --- | --- |
+| `/realms/{realm}/protocol/openid-connect/auth` | [RealmsResource.getProtocol()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L109) → [OIDCLoginProtocolFactory.createProtocolEndpoint()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolFactory.java#L718) → [OIDCLoginProtocolService.auth()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L152) | [GET](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) 和 [表单 POST](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L116) 都进入 [process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138)，`prompt=create` 改走注册分支 |
+| `/realms/{realm}/login-actions/authenticate` | [RealmsResource.getLoginActionsService()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L164) → [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) | [processFlow()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L358) 根据是否提交当前动作，进入 `authenticate()` 或 `authenticationAction()` |
+| `/realms/{realm}/protocol/openid-connect/token` | [OIDCLoginProtocolService.token()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L178) → [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) | [checkGrantType()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L235) 按表单里的 `grant_type` 找提供商，见下方 10 个 Grant 的对照表 |
+| `/realms/{realm}/protocol/saml` | [GET Redirect](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1023)、[表单 POST](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1038)、[SOAP POST](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1268) | 除了 HTTP 方法，还要看 `Content-Type` 与 SAML 消息类型，区分登录、注销和协议响应 |
+
+### 从订单页面到业务 API
 
 以订单系统为例：`orders-web` 需要登录用户，`orders-api` 需要读取订单权限，回调由 Web 后端接收。
 
@@ -193,40 +219,61 @@ sequenceDiagram
     participant K as Keycloak
     participant A as orders-api
     U->>B: 打开订单详情
-    B->>W: GET /orders/42
+    B->>W: GET /orders/42（应用示例）
     W->>W: 保存 state、nonce、verifier 和原站内目标
-    W-->>B: 302 至授权端点，带精确回调及 S256 challenge
-    B->>K: GET O/auth，response_type=code，scope=openid
+    W-->>B: 302 Location 指向本域授权端点<br/>登记的回调和 S256 challenge
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，scope=openid
     alt 已有符合要求的 SSO
-        K->>K: 复用用户身份，检查本客户端授权条件
+        K->>K: CookieAuthenticator.authenticate()<br/>复用现有身份，继续检查授权条件
     else 需要身份交互
-        K-->>B: 返回登录页或转上游 IdP
-        B->>K: 完成密码、Passkey 或上游回调
-        opt 需要额外验证或必需动作
-            K-->>B: 展示下一执行项
-            B->>K: 提交当前表单，执行成功后继续
+        K-->>B: UsernamePasswordForm.authenticate()<br/>200 登录页，本图以本地密码为例
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交表单，使用页面提供的 action
+        opt 需要补充资料
+            K-->>B: 302 转向必需动作
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>以更新资料为例
+            K-->>B: 200 返回当前动作表单
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交更新资料的表单
         end
     end
     opt 本次请求需要用户同意
-        K-->>B: 显示应用身份与请求范围
-        B->>K: POST L/consent
+        K-->>B: 302 进入同意步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        K-->>B: 200 login-oauth-grant.ftl
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>允许或取消
     end
     alt 授权失败且回调已受信
-        K-->>B: 返回 error 和原 state
-        B->>W: 交付错误，应用终止对应事务
+        K-->>B: 302 /callback（应用示例）<br/>error、state
+        B->>W: GET /callback（应用示例）<br/>核对 state 并终止对应事务
     else 授权成功
-        K-->>B: 302 至回调，附 code 和原 state
-        B->>W: GET /callback
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 /callback（应用示例），附 code、state
+        B->>W: GET /callback（应用示例）
         W->>W: 校验事务关联和预期发行者
-        W->>K: POST O/token，code、verifier、相同回调和客户端认证
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>code、verifier、回调与客户端认证
         K-->>W: 验证成功才返回令牌集
         W->>W: 校验身份令牌并建立应用会话
-        W->>A: 使用面向 orders-api 的 Access Token 请求订单
+        W->>A: GET /orders/42（业务 API 示例）<br/>Access Token 的受众为 orders-api
         A->>A: 验证令牌、受众、角色、租户和资源归属
         A-->>W: 返回允许的数据或明确拒绝
         W-->>B: 返回订单页或无权访问提示
     end
 ```
+
+### HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 5 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 8 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 10、14 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 12 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdateProfile.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateProfile.java#L69) |
+| 16 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) |
+| 22 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+
+图中其他断点：
+
+- 第 6 步：[CookieAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/CookieAuthenticator.java#L54)。
+- 第 7 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
+- 第 19 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ### 一次授权请求该有哪些参数
 

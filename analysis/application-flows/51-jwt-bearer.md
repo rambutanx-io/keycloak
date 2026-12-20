@@ -1,10 +1,10 @@
 # 51｜JWT 断言授权与客户端认证
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **合作系统持有受信的用户授权断言，需要申请本域访问资格**
 
-- 入口：`POST O/token` + JWT Bearer Grant。
+- 入口：`POST /realms/{realm}/protocol/openid-connect/token` + JWT Bearer Grant。
 - 前提：配置可信 issuer、验签密钥、允许的身份提供商与授权客户端，当前实现要求客户端认证。
 - 结果：本域按断言身份、客户端及范围签发新结果。
 
@@ -20,18 +20,29 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>I: 完成上游要求的用户授权
     I-->>C: 提供面向本域的受信授权断言
-    C->>K: POST O/token，JWT 授权断言及独立的客户端认证
-    K->>K: 确认客户端身份和该 Grant 的许可
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>JWT Bearer Grant 的 assertion 与独立的客户端认证
+    K->>K: TokenEndpoint.checkClient()<br/>核对客户端身份及适用的认证方法
     K->>S: 按 issuer 查受信提供商和客户端允许列表
-    K->>K: 验证断言签名、受众、时效与主体条件
+    K->>K: DefaultJWTAuthorizationGrantValidator.validateClient()<br/>核对允许的客户端，另验证签名、受众和时效
     alt 断言不符合信任策略
         K-->>C: 拒绝，不创建本域授权结果
     else 允许
-        K->>S: 解析本域用户与授权范围，创建所需上下文
+        K->>S: JWTAuthorizationGrantType.createSessionModel()<br/>根据用户与范围创建相应上下文
         K-->>C: 返回本域签发的访问令牌
         C->>C: 仅用于令牌指定的目标
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [JWTAuthorizationGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/JWTAuthorizationGrantType.java#L69) |
+
+图中其他断点：
+
+- 第 4 步：[TokenEndpoint.checkClient()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L215)。
+- 第 8 步：[JWTAuthorizationGrantType.createSessionModel()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/JWTAuthorizationGrantType.java#L220)。
 
 ## 关键判断与应用处理
 

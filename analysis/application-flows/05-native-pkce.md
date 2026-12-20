@@ -1,10 +1,10 @@
 # 05｜移动端与桌面应用登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **安装在用户设备上的应用如何通过系统浏览器完成登录？**
 
-- 入口：`O/auth` + 系统回调 + PKCE。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + 系统回调 + PKCE。
 - 前提：应用已登记系统支持的回调地址，使用外部用户代理和适用的原生 OIDC 库。
 - 结果：原生应用收到属于本次事务的令牌。
 
@@ -19,22 +19,34 @@ sequenceDiagram
     participant K as Keycloak
     U->>N: 点击使用企业账号登录
     N->>N: 记录事务、回调和 PKCE verifier
-    N->>B: 使用系统浏览器打开 O/auth
-    B->>K: 提交带 challenge、state、nonce 的授权请求
-    K-->>B: 展示登录或同意页面
+    N->>B: 使用系统浏览器打开授权端点
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>challenge、state、nonce 和系统回调地址
+    K-->>B: 200 展示登录页面，本图以表单登录为例
     U->>B: 完成所需认证
-    B->>K: 提交本次交互结果
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交本次交互结果
     alt 用户取消或回调未交给应用
         N->>N: 结束待处理事务，不使用不相关的回调
     else 收到登记的回调
-        K-->>B: 重定向到已登记 URI
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 到已登记的应用链接或回环地址
         B->>N: 操作系统分发应用链接或交给本地回调监听器
         N->>N: 核对 state、issuer 与原事务
-        N->>K: POST O/token，提交 code 与 verifier
+        N->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>code、client_id 与 code_verifier
         K-->>N: 返回令牌或换码错误
         N->>N: 验证结果后按平台安全策略保存必要状态
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointChecker.checkRedirectUri()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L148) |
+| 7 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 12 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+
+图中其他断点：
+
+- 第 9 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

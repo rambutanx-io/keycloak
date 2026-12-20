@@ -1,6 +1,6 @@
 # 13｜使用恢复码替代第二因素
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **手机丢失，用户使用预先保存的一次性恢复码继续登录**
 
@@ -17,21 +17,29 @@ sequenceDiagram
     participant B as 浏览器
     participant K as Keycloak
     participant S as 会话与用户存储
-    B->>K: 登录时完成前置认证
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交前置认证，本例为密码
     K-->>B: 展示可用的验证方式
     U->>B: 选择恢复码
-    B->>K: 提交当前执行项选择
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证方式选择
     K->>S: 查找该用户的恢复码凭据及进度
-    K-->>B: 提示使用指定的恢复码
+    K-->>B: RecoveryAuthnCodesFormAuthenticator.authenticate()<br/>提示使用指定的恢复码
     U->>B: 从离线备份获取并输入
-    B->>K: POST 登录 action
-    K->>S: 校验输入并更新凭据使用状态
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前恢复码表单
+    K->>S: RecoveryAuthnCodesFormAuthenticator.action()<br/>校验输入并更新凭据使用状态
     alt 当前码有效
         K-->>B: 继续后续流程，必要时提示重新登记
     else 无效或已使用
         K-->>B: 拒绝该次验证，按策略处理重试
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 4 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [DefaultAuthenticationFlow.processAction()](../../services/src/main/java/org/keycloak/authentication/DefaultAuthenticationFlow.java#L89) |
+| 8 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [RecoveryAuthnCodesFormAuthenticator.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/RecoveryAuthnCodesFormAuthenticator.java#L48) |
 
 ## 关键判断与应用处理
 

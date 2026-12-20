@@ -1,10 +1,10 @@
 # 19｜组织选择与租户登录
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **同一账号属于多家客户，应用要在指定组织下启动会话**
 
-- 入口：`O/auth` + `scope=openid organization` 或指定组织别名。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `scope=openid organization` 或指定组织别名。
 - 前提：Realm 已启用组织，用户具备成员关系，客户端已分配组织作用域和所需 Mapper。
 - 结果：得到可验证的组织上下文或拒绝。
 
@@ -20,26 +20,38 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant A as 业务 API
     W-->>B: 302 到包含组织 scope 的授权端点
-    B->>K: 开始登录，建立本次认证上下文
-    K->>S: 查身份来源与可用组织关系
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>scope=openid organization
+    K->>S: OrganizationAuthenticator.authenticate()<br/>查身份来源与可用组织关系
     opt 需要选择组织
         K-->>B: 展示可选组织
         U->>B: 选择本次工作组织
-        B->>K: 提交选择并按绑定方式完成身份验证
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交组织选择，按绑定方式验证用户
     end
     K->>S: 以已验证用户核对目标组织成员关系
     alt 指定组织不存在或用户不是成员
         K-->>B: 返回失败，不建立该组织下的业务访问
     else 条件满足
-        K-->>B: 应用回调及授权码
-        B->>W: 提交回调
-        W->>K: 兑换授权码
-        K-->>W: 依据 Mapper 输出 organization 声明
-        W->>A: 在已确定的租户下请求订单
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 应用回调及授权码
+        B->>W: GET /callback（应用示例）
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换本次授权码
+        K-->>W: OrganizationMembershipMapper.setClaim()<br/>按配置输出组织上下文
+        W->>A: GET /orders（业务 API 示例）<br/>在已确定的租户下查询
         A->>A: 验证令牌并核对订单所属企业
         A-->>W: 返回结果或拒绝跨租户访问
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [OrganizationAuthenticator.authenticate()](../../services/src/main/java/org/keycloak/organization/authentication/authenticators/browser/OrganizationAuthenticator.java#L85) |
+| 6 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [OrganizationAuthenticator.action()](../../services/src/main/java/org/keycloak/organization/authentication/authenticators/browser/OrganizationAuthenticator.java#L111) |
+| 11 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) → [OrganizationMembershipMapper.setClaim()](../../services/src/main/java/org/keycloak/organization/protocol/mappers/oidc/OrganizationMembershipMapper.java#L122) |
+
+图中其他断点：
+
+- 第 9 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

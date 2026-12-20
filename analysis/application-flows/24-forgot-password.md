@@ -1,10 +1,10 @@
 # 24｜忘记密码与恢复登录凭据
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户不记得密码，无法先登录再修改密码**
 
-- 入口：登录页 Forgot password 或 `O/forgot-credentials`。
+- 入口：登录页 Forgot password 或 `/realms/{realm}/protocol/openid-connect/forgot-credentials`。
 - 前提：Realm 允许重置密码，Reset Credentials 流程、邮件和可写的凭据存储已就绪。
 - 结果：按恢复策略重设凭据，默认需重新登录。
 
@@ -19,24 +19,31 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant M as 邮箱
     U->>B: 点击忘记密码
-    B->>K: 访问生成的 L/reset-credentials 或携带授权参数的 O/forgot-credentials
-    K-->>B: 返回账号识别表单
-    B->>K: POST L/reset-credentials，输入用户名或邮箱
-    K->>S: 定位目标用户并检查恢复条件
+    alt 从登录页点击找回密码
+        B->>K: GET /realms/{realm}/login-actions/reset-credentials<br/>LoginActionsService.resetCredentialsGET()<br/>沿用原认证事务
+    else 应用直接发起
+        B->>K: GET /realms/{realm}/protocol/openid-connect/forgot-credentials<br/>AuthorizationEndpoint.buildGet()<br/>使用已登记的客户端和回调
+    end
+    K-->>B: ResetCredentialChooseUser.authenticate()<br/>200 login-reset-password.ftl
+    B->>K: POST /realms/{realm}/login-actions/reset-credentials<br/>LoginActionsService.resetCredentialsPOST()<br/>提交用户名或邮箱
+    K->>S: ResetCredentialChooseUser.action()<br/>定位目标用户并检查恢复条件
     opt 符合发信条件
-        K->>M: 发送有时效的重置链接
+        K->>M: ResetCredentialEmail.authenticate()<br/>发送带动作令牌的重置链接
     end
     K-->>B: 返回统一的后续操作提示
     M-->>U: 合格用户收到邮件
     U->>B: 打开恢复链接
-    B->>K: GET L/action-token
+    B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>key 来自恢复邮件，不是 OAuth code
     alt 动作令牌失效或上下文不匹配
         K-->>B: 显示失效页，允许从正常入口重新开始
     else 令牌有效
-        K-->>B: 引导完成密码及策略要求的其他凭据重设
-        B->>K: 提交恢复页或必需动作表单
+        K->>S: ResetPassword.authenticate()<br/>安排 UPDATE_PASSWORD 和适用的其他动作
+        K-->>B: 302 进入密码更新步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+        K-->>B: 返回 login-update-password.ftl
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>按生成的表单 action 提交新凭据
         K->>S: 校验策略并由相应凭据提供商写入
-        K-->>B: 按恢复配置重新登录或继续原流程
+        K-->>B: AuthenticationManager.finishedRequiredActions()<br/>按策略结束本次恢复或继续原流程
     end
 ```
 
@@ -50,21 +57,23 @@ sequenceDiagram
     participant R as Reset Credentials 流程
     participant H as 动作令牌处理器
     participant S as 认证会话与用户存储
-    B->>L: POST L/reset-credentials
-    L->>R: 执行账号选择和发信步骤
+    B->>L: POST /realms/{realm}/login-actions/reset-credentials<br/>LoginActionsService.resetCredentialsPOST()<br/>提交恢复账号
+    L->>R: LoginActionsService.processResetCredentials()<br/>执行账号选择与发信步骤
     R->>S: 记录账号上下文并检查冷却状态
-    R->>R: 符合投递条件时发送受时效限制的恢复链接
+    R->>R: ResetCredentialEmail.authenticate()<br/>满足条件才发送恢复邮件
     R-->>B: 给出统一提示，等待用户处理邮件
-    B->>L: 在邮件中打开 L/action-token
-    L->>H: 校验动作用途并选择 ResetCredentialsActionTokenHandler
-    H->>R: 使用对应账号上下文恢复 Reset Credentials
+    B->>L: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按邮件链接打开恢复动作
+    L->>H: LoginActionsService.handleActionToken()<br/>校验用途，选择重置处理器
+    H->>R: ResetCredentialsActionTokenHandler.handleToken()<br/>恢复对应账号的 Reset Credentials 流程
     R->>S: 核对动作令牌和当前用户，按配置设置结束标记
-    R->>S: 安排 UPDATE_PASSWORD 和适用的其他动作
-    R-->>B: 返回密码更新表单
-    B->>L: POST L/required-action
-    L->>S: 委托凭据提供商完成变更
+    R->>S: ResetPassword.authenticate()<br/>安排 UPDATE_PASSWORD 及适用的其他动作
+    R-->>B: 引导进入密码设置
+    B->>L: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+    L-->>B: 200 login-update-password.ftl
+    B->>L: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交密码更新表单
+    L->>S: UpdatePassword.processAction()<br/>由对应凭据提供商完成变更
     alt 设置了 END_AFTER_REQUIRED_ACTIONS
-        L-->>B: 完成页，不自动签发用户登录会话
+        L-->>B: AuthenticationManager.finishedRequiredActions()<br/>完成页，不创建登录会话
     else 允许继续，且其余条件已满足
         L-->>B: 按本次身份验证上下文继续后续流程
     end
@@ -75,8 +84,29 @@ sequenceDiagram
 [结束分支](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1180) 会移除本次认证会话并显示完成页，此时应用没有可用的换码结果。
 [ResetPasswordTest.resetPasswordDoesNotSetEmailVerified()](../../tests/base/src/test/java/org/keycloak/tests/forms/ResetPasswordTest.java#L320) 还区分了找回密码与验证资料邮箱这两个动作。
 
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.2 | `GET /realms/{realm}/login-actions/reset-credentials` | [LoginActionsService.resetCredentialsGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L444) → [LoginActionsService.processResetCredentials()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L767) |
+| 1.3 | `GET /realms/{realm}/protocol/openid-connect/forgot-credentials` | [OIDCLoginProtocolService.forgotCredentialsPage()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L169) → [AuthorizationEndpoint.forgotCredentials()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L286) → [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) → [AuthorizationEndpoint.buildForgotCredential()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L463) |
+| 1.5 | `POST /realms/{realm}/login-actions/reset-credentials` | [LoginActionsService.resetCredentialsPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L418) → [ResetCredentialChooseUser.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/resetcred/ResetCredentialChooseUser.java#L100) → [ResetCredentialEmail.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/resetcred/ResetCredentialEmail.java#L87) |
+| 1.11、2.6 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [ResetCredentialsActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/resetcred/ResetCredentialsActionTokenHandler.java#L67) |
+| 1.15、2.12 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [UpdatePassword.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L97) |
+| 1.17、2.14 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdatePassword.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L105) |
+| 2.1 | `POST /realms/{realm}/login-actions/reset-credentials` | [LoginActionsService.resetCredentialsPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L418) → [ResetCredentialChooseUser.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/resetcred/ResetCredentialChooseUser.java#L100) |
+
+图中其他断点：
+
+- 第 1.4 步：[ResetCredentialChooseUser.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/resetcred/ResetCredentialChooseUser.java#L62)。
+- 第 1.19、2.16 步：[AuthenticationManager.finishedRequiredActions()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1162)。
+- 第 2.7 步：[LoginActionsService.handleActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L571)。
+
 ## 关键判断与应用处理
 
+图 1 第 2 步的 `GET /realms/{realm}/login-actions/reset-credentials` 除了从登录页进入，还支持在没有既有认证事务时直接打开。
+[resetCredentialsGET() 的独立入口分支](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L457) 会先检查 Realm 是否允许恢复，再由 [createAuthenticationSessionForClient()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L471) 建立上下文；传入 `redirect_uri` 时需要同时提供 `client_id`，回跳地址还要经过校验。
+这不同于第 3 步携带完整 OIDC 授权参数的 `GET /realms/{realm}/protocol/openid-connect/forgot-credentials`。
 账号查询和真实发信是两个阶段，对外使用不暴露账号存在性的提示。
 目录只读时应使用目录的恢复渠道。
 找回不同于已登录用户改密 [27 已登录用户主动改密](27-change-password.md)，也不同于验证邮箱 [23 注册后验证邮箱与主动重发](23-verify-email.md)。

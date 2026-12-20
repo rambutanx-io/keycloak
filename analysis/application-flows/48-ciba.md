@@ -1,10 +1,10 @@
 # 48｜CIBA 后台发起、独立设备确认
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **客服工作台发起请求，员工通过已登记渠道确认身份**
 
-- 入口：`POST O/ext/ciba/auth` → `O/token`。
+- 入口：`POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth` → `/realms/{realm}/protocol/openid-connect/token`。
 - 前提：机密客户端启用 CIBA，已接入登录提示解析器和认证渠道，Ping 模式还需客户端通知端点。
 - 结果：客户端用 auth_req_id 获取令牌或拒绝结果。
 
@@ -19,26 +19,44 @@ sequenceDiagram
     participant H as 认证渠道
     participant T as 认证设备
     participant U as 用户
-    C->>K: POST O/ext/ciba/auth，客户端认证、scope、登录提示和可选绑定消息
-    K->>K: 校验客户端并解析目标用户
-    K->>H: 请求已配置的独立认证渠道验证用户
+    C->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth<br/>BackchannelAuthenticationEndpoint.processGrantRequest()<br/>客户端认证、scope、登录提示与可选绑定消息
+    K->>K: BackchannelAuthenticationEndpoint.resolveUser()<br/>根据配置的提示解析用户
+    K->>H: POST {配置的认证渠道地址}（HTTP 渠道示例）<br/>HttpAuthenticationChannelProvider.requestAuthentication()
     H-->>K: 确认请求已受理
-    K->>S: 保存待处理请求及有效期
-    K-->>C: 返回 auth_req_id、expires_in 与适用的 interval
+    K->>S: BackchannelAuthenticationEndpoint.storeAuthenticationRequest()<br/>建立待确认记录及期限
+    K-->>C: 200 auth_req_id、expires_in 与适用的 interval
+    opt poll 模式，用户尚未完成确认
+        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>按间隔查询 auth_req_id
+        K-->>C: 400 authorization_pending，按规则继续等待
+    end
     H->>T: 向已登记设备展示待确认业务
     T-->>U: 展示发起方和绑定消息
     U->>T: 独立确认或拒绝
     T->>H: 返回认证结果
-    H->>K: POST O/ext/ciba/auth/callback，携带渠道认证与处理状态
-    K->>S: 标记批准、拒绝或取消
+    H->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth/callback<br/>BackchannelAuthenticationCallbackEndpoint.processAuthenticationChannelResult()<br/>渠道认证和独立认证结果
+    K->>S: 记录批准或拒绝状态
     alt ping 模式
-        K->>C: 请求客户端通知端点，提示取结果
+        K->>C: POST {客户端登记的通知地址}<br/>BackchannelAuthenticationCallbackEndpoint.sendClientNotificationRequest()<br/>通知客户端取结果，不投递令牌
     else poll 模式
-        C->>C: 在等待期间按间隔查询，pending 时继续等待
+        C->>C: 继续按 interval 查询，不依赖推送通知
     end
-    C->>K: POST O/token，CIBA grant_type 和 auth_req_id
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>CIBA grant_type 与 auth_req_id
     K-->>C: 返回令牌集，或拒绝、等待、过期错误
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth` | [BackchannelAuthenticationEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationEndpoint.java#L88) → [BackchannelAuthenticationEndpoint.resolveUser()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationEndpoint.java#L277) |
+| 7、17 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [CibaGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/CibaGrantType.java#L119) |
+| 13 | `POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth/callback` | [BackchannelAuthenticationCallbackEndpoint.processAuthenticationChannelResult()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationCallbackEndpoint.java#L74) → [BackchannelAuthenticationCallbackEndpoint.verifyAuthenticationRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationCallbackEndpoint.java#L110) |
+
+图中其他断点：
+
+- 第 3 步：[HttpAuthenticationChannelProvider.requestAuthentication()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/channel/HttpAuthenticationChannelProvider.java#L57)。
+- 第 5 步：[BackchannelAuthenticationEndpoint.storeAuthenticationRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationEndpoint.java#L149)。
+- 第 15 步：[BackchannelAuthenticationCallbackEndpoint.sendClientNotificationRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationCallbackEndpoint.java#L219)。
 
 ## 关键判断与应用处理
 

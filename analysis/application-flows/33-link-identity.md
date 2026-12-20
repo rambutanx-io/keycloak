@@ -1,6 +1,6 @@
 # 33｜绑定与解除第三方账号
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **已登录用户主动关联一个新的企业或社交账号**
 
@@ -20,29 +20,49 @@ sequenceDiagram
     participant I as 上游 IdP
     participant S as 会话与用户存储
     U->>AP: 在安全设置选择关联提供商
-    AP->>B: 导航到 O/auth，kc_action=idp_link:alias
-    B->>K: 进入本域认证及账号关联流程
-    K->>S: 核实当前账号与操作要求
-    K-->>B: 显示关联确认页
+    AP->>B: 导航到授权端点，选择要关联的提供商
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=idp_link:{alias}
+    K->>S: 核对当前账号和客户端作用域
+    K-->>B: 302 进入关联动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=idp_link
+    K-->>B: 200 link-idp-action.ftl
     alt 用户取消
-        B->>K: 取消操作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>取消关联
         K-->>B: 返回取消结果
     else 确认关联
-        B->>K: 同意继续
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>用户同意继续
         K-->>B: 跳到选定的上游 IdP
-        B->>I: 登录并授权对应外部身份
+        B->>I: GET {上游 authorization_endpoint}（配置地址）<br/>在上游完成登录和授权
         I-->>B: 重定向到 Keycloak Broker 回调
-        B->>K: 交付上游结果
-        K->>S: 核对账号归属和冲突后写入链接
+        B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint<br/>AbstractOAuth2IdentityProvider.Endpoint.authResponse()<br/>以 OIDC 上游回调为例
+        K->>I: POST {上游 token_endpoint}（配置地址）<br/>用上游授权码换取身份结果
+        I-->>K: 返回上游令牌和身份数据
+        K->>S: IdentityBrokerService.performAccountLinking()<br/>核对账号归属与冲突，更新本地链接
+        K->>K: IdentityBrokerService.redirectAfterIDPLinking()<br/>内部调用 LoginActionsService.requiredActionPOST()<br/>此处不是浏览器再发一个 POST
         K-->>B: 回到本域动作，再返回原应用
-        B->>AP: 关联本次动作状态
+        B->>AP: GET /callback（应用示例），核对动作状态
     end
     opt 日后经账户控制台解除关联
-        B->>K: DELETE R/account/linked-accounts/{providerAlias}
+        B->>K: DELETE /realms/{realm}/account/linked-accounts/{providerAlias}<br/>LinkedAccountsResource.removeLinkedAccount()<br/>移除指定关联
         K->>S: 通过资格检查后移除本地链接
         K-->>B: 返回结果并重新读取列表
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 6 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [IdpLinkAction.requiredActionChallenge()](../../services/src/main/java/org/keycloak/broker/provider/IdpLinkAction.java#L105) |
+| 8 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.isCancelAppInitiatedAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1311) |
+| 10 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [IdpLinkAction.processAction()](../../services/src/main/java/org/keycloak/broker/provider/IdpLinkAction.java#L148) → [IdentityBrokerService.performClientInitiatedAccountLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L373) |
+| 14 | `GET /realms/{realm}/broker/{provider_alias}/endpoint` | [AbstractOAuth2IdentityProvider.Endpoint.authResponse()](../../services/src/main/java/org/keycloak/broker/oidc/AbstractOAuth2IdentityProvider.java#L1010) → [IdentityBrokerService.authenticated()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L722) → [IdentityBrokerService.performAccountLinking()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1196) |
+| 21 | `DELETE /realms/{realm}/account/linked-accounts/{providerAlias}` | [LinkedAccountsResource.removeLinkedAccount()](../../services/src/main/java/org/keycloak/services/resources/account/LinkedAccountsResource.java#L317) |
+
+图中其他断点：
+
+- 第 18 步：[IdentityBrokerService.redirectAfterIDPLinking()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1289)。
 
 ## 关键判断与应用处理
 

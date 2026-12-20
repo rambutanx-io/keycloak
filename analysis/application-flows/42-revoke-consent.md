@@ -1,10 +1,10 @@
 # 42｜撤回应用同意与断开应用访问
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户在账户中心收回对某个客户端的长期授权**
 
-- 入口：账户中心 → `DELETE R/account/applications/{clientId}/consent`。
+- 入口：账户中心 → `DELETE /realms/{realm}/account/applications/{clientId}/consent`。
 - 前提：使用账户控制台或获准的账户 API，上下文必须指向当前用户和指定应用。
 - 结果：删除对应同意并处理相关离线访问和会话。
 
@@ -19,21 +19,33 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant R as 下游应用
     U->>B: 在账户中心查看已授权应用
-    B->>K: GET R/account/applications，使用账户 API 上下文
+    B->>K: GET /realms/{realm}/account/applications<br/>AccountRestService.applications()<br/>使用当前用户的账户 API 上下文
     K->>S: 读取当前用户的应用、同意与会话关联
     K-->>B: 返回可管理列表
     U->>B: 选择指定应用并确认撤销
-    B->>K: DELETE R/account/applications/{clientId}/consent
+    B->>K: DELETE /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.revokeConsent()<br/>指定目标客户端标识
     K->>K: 校验当前用户的管理权限并解析客户端
-    K->>S: 尝试撤销同意与对应离线资格
+    K->>S: UserConsentManager.revokeConsentToClient()<br/>尝试撤销同意及对应的离线资格
     opt 实际撤销了同意
-        K->>R: 按适用协议通知客户端注销
+        K->>R: POST {应用登记的后通道注销地址}（如已配置）<br/>OIDCLoginProtocol.backchannelLogout()
         K->>K: 调用协议提供商的同意撤销回调
     end
-    K-->>B: 返回操作结果
-    B->>K: 重新读取授权记录
-    K-->>B: 反馈当前状态，不承诺删除第三方已保存数据
+    K-->>B: 204 操作已处理
+    B->>K: GET /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.getConsent()<br/>重新读取同意记录
+    K-->>B: 无同意记录时返回 204，不表示第三方数据已删除
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/account/applications` | [AccountRestService.applications()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L575) |
+| 6 | `DELETE /realms/{realm}/account/applications/{clientId}/consent` | [AccountRestService.revokeConsent()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L377) → [UserConsentManager.revokeConsentToClient()](../../services/src/main/java/org/keycloak/services/managers/UserConsentManager.java#L48) |
+| 12 | `GET /realms/{realm}/account/applications/{clientId}/consent` | [AccountRestService.getConsent()](../../services/src/main/java/org/keycloak/services/resources/account/AccountRestService.java#L351) → [UserConsentManager.getConsentByClient()](../../services/src/main/java/org/keycloak/services/managers/UserConsentManager.java#L94) |
+
+图中其他断点：
+
+- 第 9 步：[OIDCLoginProtocol.backchannelLogout()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L485)。
 
 ## 关键判断与应用处理
 

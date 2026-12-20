@@ -1,10 +1,10 @@
 # 35｜AIA 通用分派、取消与失败
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用要求完成一个指定动作，怎样判断登录成功和动作成功是否相同？**
 
-- 入口：`O/auth` + `kc_action={动作名}`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `kc_action={动作名}`。
 - 前提：仅 OIDC，必须检查目标动作是否启用并支持应用主动发起，普通强制动作另看 [26 登录中的强制操作、条款与资料校验](26-required-actions.md)。
 - 结果：按独立的协议结果与动作状态作决定。
 
@@ -20,23 +20,39 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 点击账户安全操作
     AP->>B: 构造新的授权请求和动作参数
-    B->>K: GET O/auth，携带 kc_action
-    K->>S: 写入客户端 Note，核对当前登录和动作要求
-    K->>K: 选取适用 RequiredActionProvider
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action={动作名} 或 {动作名}:{参数}
+    K->>S: AuthorizationEndpoint.performActionOnParameters()<br/>拆分动作与参数，保存在认证会话的客户端 Note
+    K->>K: AuthenticationManager.nextRequiredAction()<br/>确定适用动作
+    opt 有待处理动作
+        K-->>B: 302 转到动作页
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取提供商
+    end
     alt 禁用、不支持或动作无法解析
         K-->>B: 按动作和强制策略返回错误状态或终止
     else 允许调用
-        K-->>B: 展示动作页面
+        K-->>B: AuthenticationManager.executeAction()<br/>调用提供商的 requiredActionChallenge
         U->>B: 完成或取消
-        B->>K: POST L/required-action
-        K->>S: 更新动作结果并继续其他强制步骤
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作或取消
+        K->>S: AuthenticationManager.setKcActionStatus()<br/>记录动作结果并继续未完成的强制步骤
         K-->>B: 回到已校验的回调或显示专用结果页
     end
     opt 应用收到了回调
-        B->>AP: 提交授权结果和可能存在的动作状态
+        B->>AP: GET /callback（应用示例）<br/>检查 state、错误和 kc_action_status
         AP->>AP: 检查事务和协议错误，再核验动作的实际结果
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.executeAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1420) |
+| 11 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.processRequireAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1211) |
+
+图中其他断点：
+
+- 第 5 步：[AuthenticationManager.nextRequiredAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1225)。
 
 ## 关键判断与应用处理
 

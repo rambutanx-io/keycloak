@@ -1,10 +1,10 @@
 # 27｜已登录用户主动改密
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户从业务应用的安全设置进入 Keycloak 修改密码**
 
-- 入口：`O/auth` + `kc_action=UPDATE_PASSWORD`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `kc_action=UPDATE_PASSWORD`。
 - 前提：允许 UPDATE_PASSWORD，用户存储支持修改，应用创建新的授权事务。
 - 结果：凭据提供商确认修改，应用处理动作结果。
 
@@ -19,25 +19,37 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>B: 在应用点击修改密码
-    B->>W: 请求新的动作事务
-    W-->>B: 重定向 O/auth，附 UPDATE_PASSWORD 和本次 state
-    B->>K: 请求更新密码
-    K->>S: 检查用户和认证年龄
+    B->>W: GET /settings/password（应用示例），开始新事务
+    W-->>B: 302 到授权端点，附本次 state
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PASSWORD
+    K->>S: OIDCLoginProtocol.isReAuthRequiredForKcAction()<br/>有 SSO 时仍需检查认证年龄
     opt 需要主动认证
         K-->>B: 要求重新证明身份
-        B->>K: 提交现有验证方式
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交已有认证方式
     end
-    K-->>B: 提供 login-update-password.ftl
+    K-->>B: 302 到必需动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+    K-->>B: 200 login-update-password.ftl
     alt 用户取消可选操作
-        B->>K: 取消本次动作
-        K-->>B: 返回取消状态，原密码不改变
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>取消本次可选动作
+        K-->>B: AuthenticationManager.setKcActionStatus()<br/>返回 cancelled，原密码未改变
     else 正常提交
-        B->>K: POST L/required-action，仅提交给 Keycloak
-        K->>S: 验证策略并更新本地或联邦凭据
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交新密码，仅发送给 Keycloak
+        K->>S: UpdatePassword.processAction()<br/>验证策略并委托凭据管理器写入
         K-->>B: 成功则继续回调，失败则留在操作页
     end
-    B->>W: 若收到回调则核对关联与动作结果
+    B->>W: 若收到回调，GET /callback（应用示例）<br/>核对 state 与 kc_action_status
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [OIDCLoginProtocol.isReAuthRequiredForKcAction()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L558) |
+| 7 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 9 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [UpdatePassword.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L97) |
+| 11 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.isCancelAppInitiatedAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1311) |
+| 13 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdatePassword.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L105) |
 
 ## 关键判断与应用处理
 

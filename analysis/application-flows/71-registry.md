@@ -1,10 +1,10 @@
 # 71｜Docker Registry v2 授权
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **开发者使用镜像客户端访问私有仓库，由谁决定可拉取或推送？**
 
-- 入口：Registry 挑战 → `GET R/protocol/docker-v2/auth`。
+- 入口：Registry 挑战 → `GET /realms/{realm}/protocol/docker-v2/auth`。
 - 前提：Docker 协议默认关闭，需要启用并让 Registry 信任正确的签发者和验证材料。
 - 结果：镜像客户端取得仓库受限令牌并重试原操作。
 
@@ -19,20 +19,30 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>C: 请求拉取目标镜像
-    C->>Z: 请求 Registry v2 资源
+    C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）
     Z-->>C: 401 Bearer 挑战，包含 realm、service 和 scope
-    C->>K: 根据受信挑战请求 docker-v2/auth
-    K->>K: 校验目标服务、请求范围和客户端配置
-    K->>S: 通过 Docker 认证流程解析用户和可用权限
+    C->>K: GET /realms/{realm}/protocol/docker-v2/auth<br/>DockerEndpoint.build()<br/>按受信挑战提供 service、scope 和适用的认证信息
+    K->>K: DockerEndpoint.checkService()<br/>验证目标服务和客户端，核对 scope
+    K->>S: DockerEndpoint.updateAuthenticationSession()<br/>设置 Docker 协议及临时会话，执行认证流程
     alt 认证不成立
         K-->>C: 返回错误，不提供有效令牌
     else 允许签发
-        K-->>C: 返回包含获准操作的仓库令牌
-        C->>Z: 使用 Bearer 令牌重试拉取
+        K-->>C: DockerAuthV2Protocol.authenticated()<br/>返回仓库令牌及获准的访问范围
+        C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）<br/>携带 Bearer 令牌重试
         Z->>Z: 核对令牌与目标仓库操作
         Z-->>C: 返回镜像数据或权限拒绝
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `GET /realms/{realm}/protocol/docker-v2/auth` | [DockerEndpoint.build()](../../services/src/main/java/org/keycloak/protocol/docker/DockerEndpoint.java#L53) → [DockerEndpoint.checkService()](../../services/src/main/java/org/keycloak/protocol/docker/DockerEndpoint.java#L134) → [DockerEndpoint.checkScopes()](../../services/src/main/java/org/keycloak/protocol/docker/DockerEndpoint.java#L100) |
+
+图中其他断点：
+
+- 第 6 步：[DockerEndpoint.updateAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/docker/DockerEndpoint.java#L119)。
 
 ## 关键判断与应用处理
 

@@ -1,10 +1,10 @@
 # 75｜CIMD 与按 URL 标识的客户端接入
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用尚未预先登记，如何在策略允许时通过元数据建立客户端关系？**
 
-- 入口：`O/auth`，`client_id` 为受信元数据文档 URL。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth`，`client_id` 为受信元数据文档 URL。
 - 前提：实验性 `CIMD`，需显式配置客户端策略、可信来源与元数据要求。
 - 结果：受理并解析客户端，或阻止进入登录。
 
@@ -19,24 +19,45 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant U as 用户
     C->>B: 发起以元数据 URL 为 client_id 的授权
-    B->>K: 访问授权端点
-    K->>K: 按可信客户端策略判断是否允许解析
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 为获准的元数据 URL
+    K->>K: AbstractClientIdMetadataDocumentExecutor.verifyAuthorizationRequest()<br/>先检查当前请求和客户端策略
     alt 请求未命中允许策略或地址不合规
         K-->>B: 终止，不向不可信回调发送结果
     else 策略允许
-        K->>S: 查询已有元数据与缓存有效期
+        K->>S: AbstractPersistentClientIdMetadataDocumentProvider.determineFetchOperation()<br/>判定创建、刷新或复用元数据
         opt 需要获取受信文档
-            K->>C: 在服务端读取受信的客户端元数据文档
+            K->>C: GET {受信 client_id URL}（客户端发布的地址）<br/>AbstractClientIdMetadataDocumentExecutor.fetchClientMetadata()
             C-->>K: 返回客户端声明
-            K->>K: 检查注册属性和允许的回调
+            K->>K: AbstractClientIdMetadataDocumentExecutor.verifyClientMetadata()<br/>核对客户端属性与回调条件
             K->>S: 保存或更新符合策略的配置
         end
-        K-->>B: 按普通授权流程展示应用和请求范围
+        K-->>B: 完成身份认证后，本例需要用户同意
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>进入待授权步骤
+        K-->>B: 展示申请的范围
         U->>B: 决定是否继续
-        B->>K: 提交授权操作
-        K-->>B: 返回协议结果，客户端仍须完成标准换码
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交决定
+        K-->>B: 返回授权码或拒绝结果
+        opt 已取得 code 并验证回调
+            B->>C: GET /callback（应用示例）
+            C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按标准授权码流程换码
+            K-->>C: 返回令牌或错误
+        end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AbstractClientIdMetadataDocumentExecutor.verifyAuthorizationRequest()](../../services/src/main/java/org/keycloak/protocol/oauth2/cimd/clientpolicy/executor/AbstractClientIdMetadataDocumentExecutor.java#L493) |
+| 11 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 14 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) |
+| 17 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+
+图中其他断点：
+
+- 第 6 步：[AbstractClientIdMetadataDocumentExecutor.fetchClientMetadata()](../../services/src/main/java/org/keycloak/protocol/oauth2/cimd/clientpolicy/executor/AbstractClientIdMetadataDocumentExecutor.java#L629)。
+- 第 8 步：[AbstractClientIdMetadataDocumentExecutor.verifyClientMetadata()](../../services/src/main/java/org/keycloak/protocol/oauth2/cimd/clientpolicy/executor/AbstractClientIdMetadataDocumentExecutor.java#L699)。
 
 ## 关键判断与应用处理
 

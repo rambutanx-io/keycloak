@@ -1,10 +1,10 @@
 # 62｜推送授权请求与签名请求对象（PAR / JAR）
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用希望提前提交授权参数或保护请求内容，浏览器只携带引用**
 
-- 入口：`POST O/ext/par/request`，再访问 `O/auth`。
+- 入口：`POST /realms/{realm}/protocol/openid-connect/ext/par/request`，再访问 `/realms/{realm}/protocol/openid-connect/auth`。
 - 前提：启用 PAR 或适用的 Request Object 策略，客户端按要求认证，JAR 使用已登记的验证材料。
 - 结果：引用还原为授权事务，后续仍按响应类型完成。
 
@@ -22,24 +22,46 @@ sequenceDiagram
     opt 使用 JAR
         W->>W: 按客户端策略生成受保护的 Request Object
     end
-    W->>K: POST O/ext/par/request，认证并推送参数
-    K->>K: 校验客户端与推送内容
-    K->>O: 暂存推送的授权请求
-    K-->>W: 返回 request_uri 与 expires_in
-    W-->>B: 302 到 O/auth，携带 client_id 与引用
-    B->>K: 请求授权
-    K->>O: 检查引用有效性和客户端关联
+    W->>K: POST /realms/{realm}/protocol/openid-connect/ext/par/request<br/>ParEndpoint.request()<br/>客户端认证与推送参数，可带 request 对象
+    K->>K: AuthorizationEndpointChecker.checkRedirectUri()<br/>核对登记地址及其他请求条件
+    K->>O: ParEndpoint.request()<br/>保存有期限的授权参数
+    K-->>W: 201 返回 request_uri 与 expires_in
+    W-->>B: 302 将浏览器引向本域授权端点
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 和 PAR 返回的 request_uri
+    K->>O: AuthzEndpointParParser.getRequestObject()<br/>读取引用对象，核对有效期和客户端关联
     alt 引用不可接受
         K-->>B: 停止本次授权，使用允许的错误处理路径
     else 引用有效
-        K->>S: 建立用于浏览器后续交互的认证会话
-        K-->>B: 认证和同意页面
-        B->>K: 提交所需操作
-        K->>O: 完成授权时消费引用
-        K-->>B: 重定向并返回 code
-        B->>W: 应用回调，后端继续标准换码
+        K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>建立认证会话，保存授权上下文与引用
+        K-->>B: AuthenticationProcessor.redirectToFlow()<br/>普通交互式 PAR 请求先返回 302
+        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>跟随 Location 进入当前认证步骤
+        K-->>B: 本例需要用户提交登录表单
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成认证及按需执行的后续操作
+        K->>O: AuthzEndpointParParser.removeRequestObject()<br/>OIDCLoginProtocol.authenticated() 完成授权时消费引用
+        K-->>B: 302 向登记的应用回调返回 code
+        B->>W: GET /callback（应用示例），校验事务
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换 code，而不是 request_uri
+        K-->>W: 返回令牌集或协议错误
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/ext/par/request` | [ParEndpoint.request()](../../services/src/main/java/org/keycloak/protocol/oidc/par/endpoints/ParEndpoint.java#L91) → [ParEndpointRequestParserProcessor.parseRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/par/endpoints/request/ParEndpointRequestParserProcessor.java#L43) |
+| 8 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointRequestParserProcessor.parseRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/request/AuthorizationEndpointRequestParserProcessor.java#L55) → [AuthzEndpointParParser.parseRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/par/endpoints/request/AuthzEndpointParParser.java#L85) |
+| 13 | `GET /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticate()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L328) → [AuthenticationProcessor.authenticate()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L959) |
+| 15 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 19 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+
+图中其他断点：
+
+- 第 4 步：[AuthorizationEndpointChecker.checkRedirectUri()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L148)。
+- 第 9 步：[AuthzEndpointParParser.getRequestObject()](../../services/src/main/java/org/keycloak/protocol/oidc/par/endpoints/request/AuthzEndpointParParser.java#L113)。
+- 第 11 步：[AuthorizationEndpointBase.createAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/AuthorizationEndpointBase.java#L181)。
+- 第 12 步：[AuthenticationProcessor.redirectToFlow()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L982)。
+- 第 16 步：[AuthzEndpointParParser.removeRequestObject()](../../services/src/main/java/org/keycloak/protocol/oidc/par/endpoints/request/AuthzEndpointParParser.java#L126)。
 
 ## 关键判断与应用处理
 

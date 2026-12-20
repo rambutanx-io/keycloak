@@ -1,10 +1,10 @@
 # 29｜登记 OTP 认证器
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户想在手机上启用动态口令**
 
-- 入口：`O/auth` + `kc_action=CONFIGURE_TOTP`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `kc_action=CONFIGURE_TOTP`。
 - 前提：Realm 已启用该必需动作并定义 OTP 策略，示例为 TOTP。
 - 结果：成功验证首个口令后新增凭据。
 
@@ -20,23 +20,33 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant F as 认证器
     W-->>B: 生成登记动作的授权请求
-    B->>K: GET O/auth，kc_action=CONFIGURE_TOTP
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_TOTP
     K->>S: 检查当前身份和已有认证器要求
-    K-->>B: 展示二维码、手工设置入口与设备标签字段
+    K-->>B: 302 到登记步骤
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP
+    K-->>B: 200 login-config-totp.ftl<br/>二维码、手工设置和设备标签字段
     U->>F: 通过可信设备扫描登记信息
     F-->>U: 显示当前动态码
     U->>B: 输入验证码和设备标签
-    B->>K: POST L/required-action
+    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交登记表单或取消操作
     alt 首次验证码或标签不符合策略
         K-->>B: 保留登记页并提示修正
     else 明确取消
         K-->>B: 回调 cancelled，不登记新凭据
     else 验证通过
-        K->>S: 保存 OTP 凭据，按配置继续其他必需动作
+        K->>S: UpdateTotp.processAction()<br/>验证成功后保存凭据，按配置继续其他动作
         K-->>B: 回调动作结果
     end
-    B->>W: 收到回调时核对本次操作
+    B->>W: GET /callback（应用示例），核对本次动作结果
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 5 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [UpdateTotp.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateTotp.java#L104) |
+| 10 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdateTotp.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateTotp.java#L112) → [UpdateTotp.validateOTPCredential()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateTotp.java#L234) |
 
 ## 关键判断与应用处理
 

@@ -1,6 +1,6 @@
 # 18｜首次外部登录、建号与同名账号确认
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **第一次使用外部身份登录，如何决定新建还是关联既有用户？**
 
@@ -18,31 +18,56 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant M as 邮箱
-    B->>K: 携带已校验的上游回调事务进入代理流程
-    K->>S: 按提供商别名和外部主体查询关联
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint<br/>AbstractOAuth2IdentityProvider.Endpoint.authResponse()<br/>以上游 OIDC code 回调为例
+    K->>S: IdentityBrokerService.authenticated()<br/>按提供商别名和外部主体查询关联
     S-->>K: 未找到已绑定用户
+    K-->>B: 302 转入 First Broker Login
+    B->>K: GET /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginGet()<br/>进入首次登录流程
     opt 配置要求审阅资料
         K-->>B: 展示资料审阅页面
         U->>B: 补齐必填字段
-        B->>K: POST L/first-broker-login
+        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交审阅后的资料
     end
-    K->>S: 查本域用户名或邮箱冲突
+    K->>S: IdpCreateUserIfUniqueAuthenticator.checkExistingUser()<br/>查本域用户名或邮箱冲突
     alt 无冲突且允许创建
-        K->>S: 创建本地用户并保存关联
+        K->>S: IdpCreateUserIfUniqueAuthenticator.authenticateImpl()<br/>创建本地用户，稍后由代理收尾写入链接
     else 已有候选账号
-        K-->>B: 要求确认关联并证明既有账号身份
+        K-->>B: 要求确认关联并证明已有账号身份
+        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>先确认关联意图
         opt 流程使用邮件确认
-            K->>M: 发送验证链接
-            M-->>U: 用户收到并打开
+            K->>M: IdpEmailVerificationAuthenticator.authenticateImpl()<br/>发送验证链接
+            M-->>U: 用户收到邮件
         end
-        B->>K: 完成配置要求的证明
-        K->>S: 仅验证成功后建立链接，否则停止
+        alt 使用邮件证明
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件中的 key
+        else 使用当前首登表单再次认证
+            B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交当前验证步骤
+        end
+        K->>S: 核实既有身份，失败则终止
     end
-    opt 已成功建立关联
-        K->>K: 完成首次代理及可选登录后流程
+    opt 首次登录步骤验证通过
+        K-->>B: 302 回到代理服务
+        B->>K: GET /realms/{realm}/broker/after-first-broker-login<br/>IdentityBrokerService.afterFirstBrokerLogin()<br/>完成本地身份关联，判断是否需要后置验证
         K-->>B: 继续原应用的认证事务
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `GET /realms/{realm}/broker/{provider_alias}/endpoint` | [AbstractOAuth2IdentityProvider.Endpoint.authResponse()](../../services/src/main/java/org/keycloak/broker/oidc/AbstractOAuth2IdentityProvider.java#L1010) → [IdentityBrokerService.authenticated()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L722) |
+| 5 | `GET /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginGet()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L855) |
+| 8 | `POST /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L866) → [IdpReviewProfileAuthenticator.actionImpl()](../../services/src/main/java/org/keycloak/authentication/authenticators/broker/IdpReviewProfileAuthenticator.java#L114) |
+| 12 | `POST /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L866) → [IdpConfirmLinkAuthenticator.actionImpl()](../../services/src/main/java/org/keycloak/authentication/authenticators/broker/IdpConfirmLinkAuthenticator.java#L73) |
+| 15 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [IdpVerifyAccountLinkActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/idpverifyemail/IdpVerifyAccountLinkActionTokenHandler.java#L96) |
+| 16 | `POST /realms/{realm}/login-actions/first-broker-login` | [LoginActionsService.firstBrokerLoginPost()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L866) |
+| 19 | `GET /realms/{realm}/broker/after-first-broker-login` | [IdentityBrokerService.afterFirstBrokerLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L886) → [IdentityBrokerService.finishOrRedirectToPostBrokerLogin()](../../services/src/main/java/org/keycloak/services/resources/IdentityBrokerService.java#L1012) |
+
+图中其他断点：
+
+- 第 10 步：[IdpCreateUserIfUniqueAuthenticator.authenticateImpl()](../../services/src/main/java/org/keycloak/authentication/authenticators/broker/IdpCreateUserIfUniqueAuthenticator.java#L67)。
+- 第 13 步：[IdpEmailVerificationAuthenticator.authenticateImpl()](../../services/src/main/java/org/keycloak/authentication/authenticators/broker/IdpEmailVerificationAuthenticator.java#L76)。
 
 ## 关键判断与应用处理
 

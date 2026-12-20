@@ -1,10 +1,10 @@
 # 58｜SAML 应用发起单点注销
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **企业应用退出时希望其他参与同一登录的服务也退出**
 
-- 入口：`R/protocol/saml`，消息为 `LogoutRequest`。
+- 入口：`/realms/{realm}/protocol/saml`，消息为 `LogoutRequest`。
 - 前提：SP 和 IdP 配置了注销地址、绑定、签名及会话关联，双方保留必要的 NameID 或 SessionIndex。
 - 结果：处理会话注销并返回 SAML LogoutResponse。
 
@@ -20,23 +20,41 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant R as 下游应用
     U->>B: 点击 SAML 应用退出
-    B->>RP: 请求注销本地会话
+    B->>RP: POST /signout（SP 示例），请求注销本地会话
     RP->>RP: 保存协议关联并构造 LogoutRequest
-    RP-->>B: 转发请求到 IdP 注销服务
-    B->>K: GET 或 POST R/protocol/saml
-    K->>K: 校验发送方、目标和消息要求
-    K->>S: 按会话上下文定位参与的客户端
-    opt 有其他需通知的服务，示意前通道
-        K-->>B: 转发给其他参与应用的注销请求
-        B->>R: 交付 LogoutRequest
-        R-->>B: 清理本地关联并回复 LogoutResponse
-        B->>K: 将响应送回 IdP
+    RP-->>B: 按绑定生成跳转地址或自动提交表单
+    alt Redirect Binding
+        B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>查询参数 SAMLRequest 携带 LogoutRequest
+    else POST Binding
+        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中的 SAMLRequest 携带 LogoutRequest
     end
-    K->>S: 完成本域会话处理并汇总通知状态
-    K-->>B: 返回指向发起 SP 的 LogoutResponse
-    B->>RP: 交付注销结果
+    K->>K: SamlService.BindingProtocol.handleSamlRequest()<br/>核对发送方、请求目标与适用签名策略
+    K->>S: SamlService.BindingProtocol.logoutRequest()<br/>按身份和会话线索定位参与方
+    opt 有其他需通知的服务，示意前通道
+        K-->>B: SamlProtocol.frontchannelLogout()<br/>本例使用 POST Binding 转发注销请求
+        B->>R: POST {其他 SP 的 SLO 地址}（配置地址）<br/>表单携带 LogoutRequest
+        R-->>B: 清理本地关联并回复 LogoutResponse
+        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中 SAMLResponse 为 LogoutResponse
+    end
+    K->>S: AuthenticationManager.browserLogout()<br/>继续处理参与注销的客户端与本域会话
+    K-->>B: SamlProtocol.finishBrowserLogout()<br/>按发起 SP 的绑定构造 LogoutResponse
+    B->>RP: POST {发起 SP 的 SLO 地址}（POST 示例）<br/>交付最终 SAMLResponse
     RP-->>B: 核对请求关联与状态后显示退出页
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 5 | `GET /realms/{realm}/protocol/saml` | [SamlService.redirectBinding()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1023) → [SamlService.BindingProtocol.logoutRequest()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L637) |
+| 6 | `POST /realms/{realm}/protocol/saml` | [SamlService.postBinding()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1038) → [SamlService.BindingProtocol.logoutRequest()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L637) |
+| 12 | `POST /realms/{realm}/protocol/saml` | [SamlService.postBinding()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1038) → [SamlService.BindingProtocol.handleSamlResponse()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L226) |
+
+图中其他断点：
+
+- 第 7 步：[SamlService.BindingProtocol.handleSamlRequest()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L315)。
+- 第 9 步：[SamlProtocol.frontchannelLogout()](../../services/src/main/java/org/keycloak/protocol/saml/SamlProtocol.java#L714)。
+- 第 13 步：[AuthenticationManager.browserLogout()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L781)。
 
 ## 关键判断与应用处理
 

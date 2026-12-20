@@ -1,6 +1,6 @@
 # 28｜修改个人资料与更换邮箱
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用让用户维护姓名或申请修改邮箱，何时才能使用新值？**
 
@@ -20,25 +20,47 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant M as 邮箱
     U->>B: 选择编辑资料或更换邮箱
+    B->>W: GET /settings/profile（应用示例）
     W-->>B: 发起与操作对应的 OIDC AIA
-    B->>K: GET O/auth，携带 kc_action
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PROFILE 或 UPDATE_EMAIL
     K->>S: 核对当前用户、认证年龄及字段权限
-    K-->>B: 返回允许编辑的资料表单
-    B->>K: POST L/required-action
-    K->>K: 校验字段、格式和重复值
+    K-->>B: 302 至本次动作入口
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取资料或邮箱表单
+    K-->>B: 返回允许编辑的字段
+    alt 修改资料
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_PROFILE
+    else 单独修改邮箱
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_EMAIL
+    end
+    K->>K: 校验字段、格式与唯一性
     alt 普通资料或无须额外确认
         K->>S: 写入允许变更的属性
     else 新邮箱需要验证
-        K->>S: 保存待确认状态
-        K->>M: 向新邮箱发送确认链接
+        K->>M: UpdateEmail.sendEmailUpdateConfirmation()<br/>向新邮箱投递确认链接
+        K->>S: 成功发信后设置待验证状态
+        K-->>B: 显示待确认提示
         M-->>U: 收到邮件
         U->>B: 打开邮件
-        B->>K: GET L/action-token
-        K->>S: 核对令牌及当前账号，再应用变更
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按邮件中的 key 恢复变更
+        K->>S: UpdateEmailActionTokenHandler.handleToken()<br/>校验当前账号和新旧邮箱，再应用变更
     end
     K-->>B: 继续原授权流程或返回信息页
-    B->>W: 若有回调，应用核对结果后重新读取资料
+    B->>W: 若收到回调，GET /callback（应用示例）<br/>核对后重新读取资料
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.executeAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1420) |
+| 9 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdateProfile.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateProfile.java#L69) |
+| 10 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdateEmail.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateEmail.java#L189) |
+| 18 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [UpdateEmailActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/updateemail/UpdateEmailActionTokenHandler.java#L59) |
+
+图中其他断点：
+
+- 第 13 步：[UpdateEmail.sendEmailUpdateConfirmation()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateEmail.java#L222)。
 
 ## 关键判断与应用处理
 

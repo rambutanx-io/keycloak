@@ -1,6 +1,6 @@
 # 63｜跨信任域身份授权链与 ID-JAG
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用 A 代表用户访问信任域 B 的服务，两个发行者不同怎么办？**
 
@@ -19,21 +19,28 @@ sequenceDiagram
     participant X as 第二个授权域
     participant A as 业务 API
     U->>C: 授权应用调用第二个业务系统
-    C->>K: 域 A 令牌端点，请求换取目标域可接受的授权断言
-    K->>K: 验证原令牌、调用者和跨域目标
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>域 A：在原授权服务器申请目标域可用的断言
+    K->>K: StandardTokenExchangeProvider.tokenExchange()<br/>核验原令牌、请求方和目标范围
     K-->>C: 受限的中间授权断言
-    C->>X: 域 B 令牌端点，JWT Grant 与客户端认证
-    X->>X: 核验可信 issuer、受众、调用者和主体映射
+    C->>X: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>域 B：在另一发行者提交 assertion 与客户端认证
+    X->>X: JWTAuthorizationGrantType.process()<br/>核对可信 issuer、受众、调用者与主体
     alt 目标域拒绝或无法映射
         X-->>C: 授权失败
         C-->>U: 停止跨域访问或提示补充授权
     else 目标域授予
         X-->>C: 返回面向目标 API 的域 B 访问令牌
-        C->>A: 使用 B 的令牌请求目标服务
+        C->>A: GET /reports（域 B 业务 API 示例）<br/>使用域 B 签发的访问令牌
         A->>A: 按域 B 的信任与业务规则校验
         A-->>C: 返回获准结果
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [TokenExchangeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/TokenExchangeGrantType.java#L55) → [StandardTokenExchangeProvider.tokenExchange()](../../services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/StandardTokenExchangeProvider.java#L121) |
+| 5 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [JWTAuthorizationGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/JWTAuthorizationGrantType.java#L69) |
 
 ## 关键判断与应用处理
 

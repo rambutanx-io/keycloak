@@ -1,10 +1,10 @@
 # 20｜从登录页进入自助注册
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **新用户在应用登录页发现自己还没有账号**
 
-- 入口：登录表单中的注册链接 → `L/registration`。
+- 入口：登录表单中的注册链接 → `/realms/{realm}/login-actions/registration`。
 - 前提：Realm 允许该用户注册，已绑定 Registration Flow，用户资料与密码策略已配置。
 - 结果：创建本域用户，满足后续要求后继续原应用授权。
 
@@ -19,27 +19,38 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>B: 点击应用登录
-    B->>W: 请求受保护页面
+    B->>W: GET /orders（应用示例）
     W-->>B: 跳转到授权端点
-    B->>K: GET O/auth，携带原应用与回调信息
-    K->>S: 建立认证子会话
-    K-->>B: 返回登录页及允许的注册链接
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id、redirect_uri、state 和 PKCE
+    K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>建立本次认证进度
+    K-->>B: UsernamePasswordForm.authenticate()<br/>登录页给出服务端生成的注册链接
     U->>B: 选择注册
-    B->>K: GET L/registration，携带服务端生成的流程上下文
-    K-->>B: 按 User Profile 渲染 register.ftl
+    B->>K: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>携带 tab_id、client_id 等上下文
+    K-->>B: RegistrationPage.render()<br/>按 User Profile 渲染 register.ftl
     U->>B: 填写资料与允许的凭据
-    B->>K: POST L/registration
-    K->>K: 执行表单动作与字段校验
+    B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>提交资料和当前表单字段
+    K->>K: FormAuthenticationFlow.processAction()<br/>先校验所有适用的 FormAction
     alt 资料不合法或账号冲突
         K-->>B: 返回可修正的提示，不发授权码
     else 注册成功
-        K->>S: 建立账号，按策略保存密码或安排后续设置
+        K->>S: RegistrationUserCreation.success()<br/>建立账号与关联
+        K->>S: RegistrationPassword.success()<br/>按策略保存密码或安排后续设置
         opt Realm 要求邮箱验证或其他必需操作
-            K-->>B: 继续必需操作页
-            B->>K: 完成所要求的操作
+            K-->>B: 302 转入必需动作，本例先验证邮箱
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL
+            K-->>B: 显示邮箱验证说明
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>用户在原浏览器打开验证链接
+            opt 需要继续设置密码
+                K-->>B: 302 指向下一项必需动作
+                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+                K-->>B: 200 login-update-password.ftl
+                B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交初始密码
+            end
         end
-        K-->>B: 允许继续时回到应用的登记回调
-        B->>W: 提交授权响应，按授权码流程处理
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>其他条件满足后 302 回调
+        B->>W: GET /callback（应用示例），校验本次 state
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用本次 code、verifier 和客户端认证
+        K-->>W: 返回令牌或换码错误
     end
 ```
 
@@ -56,7 +67,8 @@ sequenceDiagram
     participant U as RegistrationUserCreation
     participant P as RegistrationPassword
     participant S as 用户与认证会话
-    F->>P: buildPage 判断是否需要先验证邮箱
+    B->>F: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>从登录页进入注册表单
+    F->>P: RegistrationPassword.buildPage()<br/>判断是否需要先验证邮箱
     alt 启用邮箱验证且不强制在注册页设置密码
         P->>S: 写入延后设置密码的认证 Note
         F-->>B: 展示资料字段，暂不展示密码字段
@@ -64,15 +76,15 @@ sequenceDiagram
         P-->>F: 标记 passwordRequired
         F-->>B: 展示资料、密码与确认字段
     end
-    B->>F: POST L/registration
-    F->>U: validate 校验注册资料、唯一性与适用的邀请条件
-    F->>P: validate 按当前分支校验密码或跳过该项
+    B->>F: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>先验证，再按顺序调用 success
+    F->>U: RegistrationUserCreation.validate()<br/>校验资料、唯一性和邀请条件
+    F->>P: RegistrationPassword.validate()<br/>按当前分支校验密码或跳过该项
     alt 存在校验错误
         F-->>B: 合并字段错误并重绘表单，不执行成功回调
     else 校验全部通过
-        F->>U: success 调用 profile.create
+        F->>U: RegistrationUserCreation.success()<br/>调用 profile.create()
         U->>S: 创建用户并记录 NEW_USER_REGISTERED，关联当前身份
-        F->>P: success 读取刚创建的用户和认证 Note
+        F->>P: RegistrationPassword.success()<br/>读取刚创建的用户和认证 Note
         alt 延迟设置密码
             P->>S: 给用户添加 UPDATE_PASSWORD
             F-->>B: 后续先验证邮箱，再设置密码
@@ -89,6 +101,31 @@ sequenceDiagram
 
 测试中的实际顺序是 `REGISTER` → `SEND_VERIFY_EMAIL` → `VERIFY_EMAIL` → 设置密码 → 获得授权码。
 对照 [默认先验证邮箱的断言](../../tests/base/src/test/java/org/keycloak/tests/forms/RegisterWithEmailVerificationTest.java#L289) 和 [在注册页直接设置密码的断言](../../tests/base/src/test/java/org/keycloak/tests/forms/RegisterWithEmailVerificationTest.java#L338)，再跟读 [23 邮箱验证](23-verify-email.md)。
+
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.4 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 1.8 | `GET /realms/{realm}/login-actions/registration` | [LoginActionsService.registerPage()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L787) → [LoginActionsService.processRegistration()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L774) |
+| 1.11 | `POST /realms/{realm}/login-actions/registration` | [LoginActionsService.processRegister()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L806) → [FormAuthenticationFlow.processAction()](../../services/src/main/java/org/keycloak/authentication/FormAuthenticationFlow.java#L179) → [RegistrationUserCreation.success()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationUserCreation.java#L138) |
+| 1.17 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [VerifyEmail.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L98) |
+| 1.19 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [VerifyEmailActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/verifyemail/VerifyEmailActionTokenHandler.java#L82) |
+| 1.21 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [UpdatePassword.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L97) |
+| 1.23 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdatePassword.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdatePassword.java#L105) |
+| 1.26 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) |
+| 2.1 | `GET /realms/{realm}/login-actions/registration` | [LoginActionsService.registerPage()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L787) → [LoginActionsService.processRegistration()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L774) → [FormAuthenticationFlow.renderForm()](../../services/src/main/java/org/keycloak/authentication/FormAuthenticationFlow.java#L302) |
+| 2.7 | `POST /realms/{realm}/login-actions/registration` | [LoginActionsService.processRegister()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L806) → [FormAuthenticationFlow.processAction()](../../services/src/main/java/org/keycloak/authentication/FormAuthenticationFlow.java#L179) |
+
+图中其他断点：
+
+- 第 1.5 步：[AuthorizationEndpointBase.createAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/AuthorizationEndpointBase.java#L181)。
+- 第 1.6 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
+- 第 1.9 步：[RegistrationPage.render()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationPage.java#L57)。
+- 第 1.24 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
+- 第 2.2 步：[RegistrationPassword.buildPage()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationPassword.java#L131)。
+- 第 2.8 步：[RegistrationUserCreation.validate()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationUserCreation.java#L84)。
+- 第 2.9 步：[RegistrationPassword.validate()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationPassword.java#L83)。
 
 ## 关键判断与应用处理
 

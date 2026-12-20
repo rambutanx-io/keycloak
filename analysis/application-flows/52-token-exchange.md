@@ -1,10 +1,10 @@
 # 52｜标准 Token Exchange V2
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **订单服务代表原调用上下文访问另一个内部 API**
 
-- 入口：`POST O/token` + Token Exchange Grant。
+- 入口：`POST /realms/{realm}/protocol/openid-connect/token` + Token Exchange Grant。
 - 前提：请求方有权进行标准交换，原令牌可被接受，目标客户端、范围和受众已配置。
 - 结果：得到目标受众的新令牌，或被策略拒绝。
 
@@ -18,22 +18,28 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant RB as 资源服务器
-    C->>A: 用面向订单 API 的用户令牌发起业务请求
+    C->>A: GET /orders/{id}（业务 API 示例），提交原令牌
     A->>A: 验证来源和调用资格，确定下一跳目标
-    A->>K: 后端认证并提交 subject_token、类型和目标 audience
-    K->>K: 选择支持本次请求的交换 Provider
-    K->>S: 验证原令牌与主体会话，检查同意和权限范围
+    A->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>认证请求方，提交 subject_token、类型和 audience
+    K->>K: TokenExchangeGrantType.process()<br/>按本次请求选择交换 Provider
+    K->>S: StandardTokenExchangeProvider.tokenExchange()<br/>处理授权上下文并限制目标与范围
     alt 目标或授权条件不允许
         K-->>A: 返回交换错误
         A-->>C: 不转发原令牌，返回业务失败
     else 允许
         K-->>A: 返回新令牌与 issued_token_type
-        A->>RB: 使用面向下一跳的令牌
+        A->>RB: GET /inventory/{id}（下游 API 示例）<br/>仅使用面向该服务的新令牌
         RB->>RB: 核对自身受众、主体和可用操作
         RB-->>A: 返回授权结果
         A-->>C: 汇总业务响应
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [TokenExchangeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/TokenExchangeGrantType.java#L55) → [StandardTokenExchangeProvider.tokenExchange()](../../services/src/main/java/org/keycloak/protocol/oidc/tokenexchange/StandardTokenExchangeProvider.java#L121) |
 
 ## 关键判断与应用处理
 

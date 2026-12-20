@@ -1,10 +1,10 @@
 # 34｜用户主动删除账号
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户申请永久删除当前 Realm 账号，而不是退出登录**
 
-- 入口：`O/auth` + `kc_action=delete_account`。
+- 入口：`/realms/{realm}/protocol/openid-connect/auth` + `kc_action=delete_account`。
 - 前提：已显式启用删除动作，用户拥有 account 客户端所需角色，业务方已评估外部存储影响。
 - 结果：删除成功显示结果页，或取消及明确拒绝。
 
@@ -20,24 +20,35 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 选择删除账号并查看影响范围
     AP->>B: 生成独立的删除动作授权事务
-    B->>K: GET O/auth，附 delete_account
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_account
     K-->>B: 要求用户重新主动认证
-    B->>K: 完成认证
-    K->>S: 核对目标用户及删除权限
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成主动认证
+    K-->>B: 302 引导进入删除动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=delete_account
+    K->>S: DeleteAccount.clientHasDeleteAccountRole()<br/>核对当前用户与删除权限
     alt 权限不满足
         K-->>B: 显示不可删除提示
     else 可执行
         K-->>B: 显示 delete-account-confirm.ftl
         U->>B: 明确确认或取消
-        B->>K: POST 当前动作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次动作
         alt 确认且存储删除成功
-            K->>S: 移除账号并清理本次认证会话
-            K-->>B: 显示已删除结果页
+            K->>S: DeleteAccount.processAction()<br/>删除用户并清理本次认证会话
+            K-->>B: 200 info.ftl 显示已删除，不自动发放新授权码
         else 取消或存储拒绝删除
             K-->>B: 提示失败或取消，不宣称删除成功
         end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [OIDCLoginProtocol.isReAuthRequiredForKcAction()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L558) |
+| 5 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [DeleteAccount.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteAccount.java#L71) |
+| 12 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [DeleteAccount.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/DeleteAccount.java#L82) |
 
 ## 关键判断与应用处理
 

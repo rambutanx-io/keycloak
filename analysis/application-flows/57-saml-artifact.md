@@ -1,10 +1,10 @@
 # 57｜SAML Artifact 后端解析
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **不把完整的 SAML 响应经浏览器传递时，SP 怎样取得断言？**
 
-- 入口：前通道 `SAMLart` → 后端 `POST R/protocol/saml/resolve`。
+- 入口：前通道 `SAMLart` → 后端 `POST /realms/{realm}/protocol/saml/resolve`。
 - 前提：双方支持 Artifact Binding，已配置可信解析服务和请求方身份。
 - 结果：SP 收到 ArtifactResponse 并验证其中的登录结果。
 
@@ -17,14 +17,18 @@ sequenceDiagram
     participant RP as SAML 应用
     participant K as Keycloak
     participant O as 一次性数据存储
-    B->>RP: 打开 SAML 应用
+    B->>RP: GET /reports（SP 示例），打开应用
     RP-->>B: 发起 AuthnRequest，协商 Artifact 返回
-    B->>K: 交付请求并完成登录
-    K->>O: 暂存待解析结果与客户端关联
-    K-->>B: 返回 SAMLart 和适用的 RelayState
-    B->>RP: 将引用交给应用接收端
-    RP->>K: SOAP ArtifactResolve，携带引用与请求方信息
-    K->>O: 查找并消费对应数据，检查期限与归属
+    B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>SAMLRequest，示例为 Redirect 请求
+    opt 没有可复用的登录
+        K-->>B: 显示本域登录表单
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交本次登录
+    end
+    K->>O: SamlProtocol.buildArtifactAndStoreResponse()<br/>保存协议响应与关联的客户端会话
+    K-->>B: SamlProtocol.buildArtifactAuthenticatedResponse()<br/>根据绑定返回 SAMLart 和 RelayState
+    B->>RP: GET {SP 的 ACS 地址}（Redirect 示例）<br/>传递 SAMLart 而不是整份断言
+    RP->>K: POST /realms/{realm}/protocol/saml/resolve<br/>SamlService.artifactResolutionService()<br/>SOAP ArtifactResolve，携带引用与请求方信息
+    K->>O: SamlService.artifactResolve()<br/>核对引用归属，查找并解析暂存结果
     alt 引用有效且请求方匹配
         K-->>RP: 返回包含协议响应的 ArtifactResponse
         RP->>RP: 校验返回结果与断言条件
@@ -34,6 +38,18 @@ sequenceDiagram
         RP-->>B: 拒绝本次登录
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `GET /realms/{realm}/protocol/saml` | [SamlService.redirectBinding()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1023) → [SamlService.BindingProtocol.loginRequest()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L481) |
+| 5 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 9 | `POST /realms/{realm}/protocol/saml/resolve` | [SamlService.artifactResolutionService()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1212) → [SamlService.artifactResolve()](../../services/src/main/java/org/keycloak/protocol/saml/SamlService.java#L1313) |
+
+图中其他断点：
+
+- 第 6 步：[SamlProtocol.buildArtifactAndStoreResponse()](../../services/src/main/java/org/keycloak/protocol/saml/SamlProtocol.java#L1064)。
 
 ## 关键判断与应用处理
 

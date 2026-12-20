@@ -1,6 +1,6 @@
 # 22｜组织邀请注册与已有账号入组
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **企业邀请新供应商或已有用户加入指定组织**
 
@@ -19,28 +19,46 @@ sequenceDiagram
     participant M as 邮箱
     participant U as 用户
     participant B as 浏览器
-    G->>K: POST /admin/realms/{realm}/organizations/{id}/members/invite-user 或 invite-existing-user
+    alt 通过邮箱发出新邀请
+        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-user<br/>OrganizationMemberResource.inviteUser()<br/>email 和目标客户端
+    else 明确邀请已有账号
+        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-existing-user<br/>OrganizationMemberResource.inviteExistingUser()<br/>已有用户 id
+    end
     K->>S: 检查目标组织、邀请对象和客户端，记录邀请
     K->>M: 发送与本次邀请关联的链接
     K-->>G: 返回邀请处理结果，而不是用户令牌
     M-->>U: 呈现邀请邮件
     U->>B: 打开邮件链接
-    B->>K: 进入带邀请上下文的注册或动作入口
+    alt 新用户的注册邀请
+        B->>K: GET /realms/{realm}/protocol/openid-connect/registrations<br/>AuthorizationEndpoint.buildGet()<br/>链接包含 token 与 client_id<br/>先由 AuthorizationEndpoint.register() 处理邀请
+    else 已有用户的确认邀请
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>链接包含 key
+    end
     K->>S: 核对邀请状态、组织和目标账号条件
     alt 链接失效或组织不可用
         K-->>B: 返回不可继续的提示
     else 可接受邀请
         alt 新用户
             K-->>B: 展示注册或配置的身份代理入口
-            B->>K: 完成建号与必要验证
+            B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>以本地注册分支为例，提交邀请上下文
         else 已有账号
             K-->>B: 要求确认身份或接受邀请
-            B->>K: 按当前流程确认
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页重新生成的 actionUri
         end
         K->>S: 完成成员关系并消费对应邀请
         K-->>B: 完成提示或返回已配置的应用目标
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `POST /admin/realms/{realm}/organizations/{org-id}/members/invite-user` | [OrganizationMemberResource.inviteUser()](../../services/src/main/java/org/keycloak/organization/admin/resource/OrganizationMemberResource.java#L147) → [OrganizationInvitationResource.inviteUser()](../../services/src/main/java/org/keycloak/organization/admin/resource/OrganizationInvitationResource.java#L107) |
+| 2 | `POST /admin/realms/{realm}/organizations/{org-id}/members/invite-existing-user` | [OrganizationMemberResource.inviteExistingUser()](../../services/src/main/java/org/keycloak/organization/admin/resource/OrganizationMemberResource.java#L168) → [OrganizationInvitationResource.inviteExistingUser()](../../services/src/main/java/org/keycloak/organization/admin/resource/OrganizationInvitationResource.java#L159) |
+| 8 | `GET /realms/{realm}/protocol/openid-connect/registrations` | [OIDCLoginProtocolService.registrations()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L160) → [AuthorizationEndpoint.register()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L266) → [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) → [AuthorizationEndpoint.buildRegister()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L450) |
+| 9、15 | `GET /realms/{realm}/login-actions/action-token` | [LoginActionsService.executeActionToken()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L549) → [InviteOrgActionTokenHandler.handleToken()](../../services/src/main/java/org/keycloak/authentication/actiontoken/inviteorg/InviteOrgActionTokenHandler.java#L120) |
+| 13 | `POST /realms/{realm}/login-actions/registration` | [LoginActionsService.processRegister()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L806) → [RegistrationUserCreation.success()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationUserCreation.java#L138) → [RegistrationUserCreation.addOrganizationMember()](../../services/src/main/java/org/keycloak/authentication/forms/RegistrationUserCreation.java#L355) |
 
 ## 关键判断与应用处理
 

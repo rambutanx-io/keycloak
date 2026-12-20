@@ -1,10 +1,10 @@
 # 02｜动态注册客户端
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **新接入的应用尚无 client_id，怎样在允许的策略下登记自身？**
 
-- 入口：`POST R/clients-registrations/openid-connect`。
+- 入口：`POST /realms/{realm}/clients-registrations/openid-connect`。
 - 前提：服务端允许对应的动态注册方式，并已明确应用类型、回调地址和认证方法。
 - 结果：得到客户端标识和获准返回的注册管理信息。
 
@@ -16,22 +16,30 @@ sequenceDiagram
     participant C as 客户端
     participant K as Keycloak
     participant S as 会话与用户存储
-    C->>K: 从发现文档读取 registration_endpoint
+    C->>K: GET /realms/{realm}/.well-known/openid-configuration<br/>RealmsResource.getWellKnown()<br/>读取 registration_endpoint
     K-->>C: 返回本域注册端点
-    C->>K: POST 注册元数据与策略要求的注册凭据
-    K->>K: 核对调用权限、回调、授权方式及注册策略
+    C->>K: POST /realms/{realm}/clients-registrations/openid-connect<br/>OIDCClientRegistrationProvider.createOIDC()<br/>提交注册元数据及所需凭据
+    K->>K: ClientRegistrationAuth.requireCreate()<br/>检查创建资格及客户端注册策略
     alt 不符合策略
         K-->>C: 返回注册错误，不进入用户登录
     else 允许注册
-        K->>S: 保存客户端及协议设置
+        K->>S: DescriptionConverter.toInternal()<br/>转换为本域表示，再按策略创建客户端
         S-->>K: 返回内部模型和 client_id
         K-->>C: 201，返回获准的客户端元数据
         opt 允许后续注册管理
-            C->>K: 使用注册管理凭据访问 registration_client_uri
+            C->>K: GET /realms/{realm}/clients-registrations/openid-connect/{clientId}<br/>OIDCClientRegistrationProvider.getOIDC()<br/>使用获准的注册管理凭据
             K-->>C: 返回当前客户端登记信息
         end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1 | `GET /realms/{realm}/.well-known/openid-configuration` | [RealmsResource.getWellKnown()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L231) → [OIDCWellKnownProvider.getConfig()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCWellKnownProvider.java#L106) |
+| 3 | `POST /realms/{realm}/clients-registrations/openid-connect` | [OIDCClientRegistrationProvider.createOIDC()](../../services/src/main/java/org/keycloak/services/clientregistration/oidc/OIDCClientRegistrationProvider.java#L88) → [ClientRegistrationAuth.requireCreate()](../../services/src/main/java/org/keycloak/services/clientregistration/ClientRegistrationAuth.java#L163) |
+| 9 | `GET /realms/{realm}/clients-registrations/openid-connect/{clientId}` | [OIDCClientRegistrationProvider.getOIDC()](../../services/src/main/java/org/keycloak/services/clientregistration/oidc/OIDCClientRegistrationProvider.java#L120) → [ClientRegistrationAuth.requireView()](../../services/src/main/java/org/keycloak/services/clientregistration/ClientRegistrationAuth.java#L203) |
 
 ## 关键判断与应用处理
 

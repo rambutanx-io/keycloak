@@ -1,10 +1,10 @@
 # 43｜应用发起 OIDC 单点注销
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户要退出当前应用并结束对应的 Keycloak SSO 会话**
 
-- 入口：浏览器 `GET / POST O/logout`。
+- 入口：浏览器 `GET / POST /realms/{realm}/protocol/openid-connect/logout`。
 - 前提：注册允许的退出回调，准备本次注销关联值，区分结束本地会话与结束身份提供方会话。
 - 结果：处理 SSO 注销，按配置返回应用或显示结果页。
 
@@ -19,27 +19,43 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>B: 点击退出所有参与本次 SSO 的应用
-    B->>W: 提交受保护的本地退出操作
+    B->>W: POST /signout（应用示例），发起本地退出
     W->>W: 保存必要的退出关联信息并结束本地登录态
     W-->>B: 导航至 end_session_endpoint，带提示和允许的返回地址
-    B->>K: GET O/logout 或表单 POST，携带当前浏览器 Cookie
-    K->>K: 验证提示、客户端以及注销后回跳地址
+    alt 普通浏览器导航
+        B->>K: GET /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>id_token_hint、post_logout_redirect_uri 和 state
+    else 表单提交，不含 refresh_token
+        B->>K: POST /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>以表单字段传递注销参数
+    end
+    K->>K: LogoutEndpoint.logout()<br/>验证客户端、提示和登记的回跳地址
     alt 回跳地址不可信
         K-->>B: 显示本地错误，不跳转至未验证目标
     else 请求可处理
         opt 当前需要用户确认
-            K-->>B: 返回 logout-confirm.ftl
+            K-->>B: LogoutEndpoint.displayLogoutConfirmationScreen()<br/>200 logout-confirm.ftl
             U->>B: 确认退出
-            B->>K: POST O/logout/logout-confirm
+            B->>K: POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm<br/>LogoutEndpoint.logoutConfirmAction()<br/>核对确认表单所属的注销事务
         end
-        K->>S: 标记注销并处理相关会话与协议通知
-        K-->>B: 过期 Cookie，重定向登记地址或显示结果页
+        K->>S: AuthenticationManager.browserLogout()<br/>处理参与的客户端与协议通知
+        K-->>B: OIDCLoginProtocol.finishBrowserLogout()<br/>清理 Cookie，按配置回跳或显示结果页
         opt 配置了应用回跳
-            B->>W: 传递退出 state
+            B->>W: GET /signed-out（应用示例），传递退出 state
             W->>W: 校验 state，显示退出结果
         end
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 5 | `GET /realms/{realm}/protocol/openid-connect/logout` | [LogoutEndpoint.logout()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L160) |
+| 6 | `POST /realms/{realm}/protocol/openid-connect/logout` | [LogoutEndpoint.logout()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L357) |
+| 11 | `POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm` | [LogoutEndpoint.logoutConfirmAction()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L378) |
+
+图中其他断点：
+
+- 第 9 步：[LogoutEndpoint.displayLogoutConfirmationScreen()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L338)。
 
 ## 关键判断与应用处理
 

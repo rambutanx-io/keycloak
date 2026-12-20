@@ -1,6 +1,6 @@
 # 65｜客户端证书认证和证书绑定令牌
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用后端使用 mTLS，API 如何知道令牌由正确持有者出示？**
 
@@ -18,12 +18,12 @@ sequenceDiagram
     participant K as Keycloak
     participant A as 业务 API
     W->>CA: 向受信令牌端点建立 mTLS 连接
-    CA->>K: 提供已核验的客户端证书上下文
-    W->>K: 在该连接上提交获准的授权类型
-    K->>K: 根据注册信息验证客户端并处理 Grant
-    K->>K: 按配置把证书指纹放入访问令牌的 cnf
+    CA->>K: TLS 层传递已检查的客户端证书上下文
+    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ClientCredentialsGrantType.process()<br/>本例为 client_credentials，走受信 mTLS 连接
+    K->>K: X509ClientAuthenticator.authenticateClient()<br/>先验证客户端证书与注册信息，再处理 Grant
+    K->>K: OAuth2GrantTypeBase.checkAndBindMtlsHoKToken()<br/>按配置把证书指纹放入 cnf
     K-->>W: 返回证书绑定的访问令牌
-    W->>A: 使用对应客户端证书建立受保护连接并出示令牌
+    W->>A: GET /orders（业务 API 示例）<br/>使用对应证书建立连接并出示令牌
     A->>A: 核验签名、受众、时效与证书指纹
     alt 证书和令牌绑定均有效
         A-->>W: 继续业务权限检查并返回结果
@@ -31,6 +31,12 @@ sequenceDiagram
         A-->>W: 拒绝请求
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [ClientCredentialsGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ClientCredentialsGrantType.java#L63) → [OAuth2GrantTypeBase.checkAndBindMtlsHoKToken()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/OAuth2GrantTypeBase.java#L201) |
 
 ## 关键判断与应用处理
 

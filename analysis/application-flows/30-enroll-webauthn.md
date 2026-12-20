@@ -1,6 +1,6 @@
 # 30｜登记安全密钥与 Passkey
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户在应用添加新设备，供以后免密码或二次验证使用**
 
@@ -20,24 +20,36 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant F as 认证器
     U->>B: 选择新增认证器
+    B->>W: GET /settings/security-keys（应用示例）
     W-->>B: 按登记类型发起 OIDC 动作
-    B->>K: GET O/auth，带相应的 kc_action
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=webauthn-register<br/>或 webauthn-register-passwordless
     K->>S: 核对身份与登记策略
-    K-->>B: 返回 webauthn-register.ftl 及注册挑战
+    K-->>B: 302 至登记动作
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>由当前 execution 选择登记类型
+    K-->>B: 200 webauthn-register.ftl 和注册挑战
     B->>F: 调用浏览器凭据创建接口
     F-->>U: 请求用户在设备上确认
     alt 用户取消或设备不支持
         F-->>B: 返回错误或取消结果
-        B->>K: 按页面选择重试或取消
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>选择取消时提交当前页面的取消动作
     else 成功创建
         F-->>B: 返回凭据标识、公钥相关数据及证明
-        B->>K: POST 登记结果到 L/required-action
-        K->>K: 检查挑战、来源、RP 与注册策略
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交浏览器登记结果
+        K->>K: WebAuthnRegister.processAction()<br/>检查挑战、来源、RP 与注册策略
         K->>S: 仅验证成功后保存凭据
         K-->>B: 继续回调或显示验证失败
     end
-    B->>W: 回调到达后核对操作状态
+    B->>W: 收到回调时 GET /callback（应用示例）<br/>核对动作状态
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 4 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.performActionOnParameters()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L475) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [WebAuthnRegister.requiredActionChallenge()](../../services/src/main/java/org/keycloak/authentication/requiredactions/WebAuthnRegister.java#L146) |
+| 12 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.isCancelAppInitiatedAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1311) |
+| 14 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [WebAuthnRegister.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/WebAuthnRegister.java#L247) |
 
 ## 关键判断与应用处理
 

@@ -1,10 +1,10 @@
 # 26｜登录中的强制操作、条款与资料校验
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **密码已通过，为什么应用还收不到回调？**
 
-- 入口：登录后由 Realm、用户或认证会话触发，`L/required-action`。
+- 入口：登录后由 Realm、用户或认证会话触发，`/realms/{realm}/login-actions/required-action`。
 - 前提：管理员定义启用的动作、优先级和用户资料规则，或在账号上直接要求某项操作。
 - 结果：待办条件满足后才继续授权。
 
@@ -18,14 +18,18 @@ sequenceDiagram
     participant W as 应用后端
     participant K as Keycloak
     participant S as 会话与用户存储
-    W-->>B: 进入常规授权请求
-    B->>K: 完成正常浏览器认证
-    K->>S: 检查用户、认证会话和当前动作触发条件
+    W-->>B: 302 到正常授权入口
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>本图以本地表单登录为例
+    K-->>B: 显示登录页
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成浏览器认证
+    K->>S: AuthenticationManager.nextRequiredAction()<br/>评估用户、会话和动作触发条件
+    K-->>B: 首项待办触发 302
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端指定的 execution
     loop 仍有优先执行的动作
-        K-->>B: 展示条款、补资料或改密页面
+        K-->>B: AuthenticationManager.executeAction()<br/>展示条款、资料或密码表单
         U->>B: 接受、提交或拒绝
-        B->>K: POST 当前 required-action 表单
-        K->>K: 检查动作与当前认证会话是否匹配
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作
+        K->>K: SessionCodeChecks.verifyRequiredAction()<br/>检查当前动作是否匹配
         alt 动作完成
             K->>S: 保存变更并清理对应待办
         else 校验失败
@@ -33,12 +37,27 @@ sequenceDiagram
         end
     end
     alt 全部要求满足
-        K-->>B: 完成其他授权要求后返回 code
-        B->>W: 回到应用
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成其他授权要求后返回 code
+        B->>W: GET /callback（应用示例），核对事务
     else 用户拒绝或流程终止
         K-->>B: 返回协议错误或终止页，不发成功结果
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) |
+| 4 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationComplete()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1281) → [AuthenticationManager.nextRequiredAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1225) |
+| 7 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 10 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [LoginActionsService.processRequireAction()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1211) |
+
+图中其他断点：
+
+- 第 8 步：[AuthenticationManager.executeAction()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1420)。
+- 第 11 步：[SessionCodeChecks.verifyRequiredAction()](../../services/src/main/java/org/keycloak/services/resources/SessionCodeChecks.java#L405)。
+- 第 14 步：[OIDCLoginProtocol.authenticated()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocol.java#L229)。
 
 ## 关键判断与应用处理
 

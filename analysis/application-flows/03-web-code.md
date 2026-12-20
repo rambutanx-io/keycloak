@@ -1,10 +1,10 @@
 # 03｜服务端 Web 应用登录：授权码与 PKCE
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **用户点击订单系统的“登录”，由后端换码并建立应用会话**
 
-- 入口：`GET O/auth`，`response_type=code`。
+- 入口：`GET /realms/{realm}/protocol/openid-connect/auth`，`response_type=code`。
 - 前提：机密客户端启用 Standard Flow，已登记精确回调 URI，后端可安全保存客户端凭据。
 - 结果：应用获得经过验证的用户身份并建立本地会话。
 
@@ -19,37 +19,40 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>B: 访问受保护的订单页
-    B->>W: GET /orders
+    B->>W: GET /orders（应用示例）
     W->>W: 保存原目标、state、nonce 和 PKCE verifier
-    W-->>B: 302 到 O/auth，包含 client_id、redirect_uri、scope=openid 和 S256 challenge
-    B->>K: 发起授权请求
-    K->>K: 核对 Realm、客户端、回调、范围和响应类型
-    K->>S: 创建根认证会话与本次 tab 的子会话
-    K-->>B: 返回登录页和本次表单 action
+    W-->>B: 302 Location 指向授权端点<br/>client_id、redirect_uri、scope=openid、S256 challenge
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>state、nonce 与 PKCE challenge
+    K->>K: AuthorizationEndpoint.process()<br/>校验 Realm、客户端、回调和响应类型
+    K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>创建或复用根会话，为本次请求分配 tab
+    K-->>B: UsernamePasswordForm.authenticate()<br/>200 login.ftl 和本次表单 action
     U->>B: 在 Keycloak 页面输入凭据
-    B->>K: POST L/authenticate，携带执行项与认证上下文
-    K->>S: 查找用户并委托凭据验证
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>session_code、execution、client_id、tab_id 等
+    K->>S: UserCredentialManager.isValid()<br/>按用户来源委托凭据验证
     alt 凭据无效
-        K-->>B: 返回重试或错误页，不发授权码
+        K-->>B: 返回重试表单或错误页，不发授权码
     else 身份通过
-        opt 需要额外验证或同意
-            K-->>B: 展示所需操作
-            B->>K: 完成额外步骤
+        opt 需要用户同意
+            K-->>B: AuthenticationManager.redirectToRequiredActions()<br/>302 转入本次授权确认
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+            K-->>B: 200 login-oauth-grant.ftl
+            B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交同意，拒绝分支见第 09 篇
         end
-        K->>S: 挂接用户及客户端会话，保存一次性授权码数据
-        K-->>B: 302 到已登记的应用回调，携带 code、state、iss
-        B->>W: GET /callback，传递授权响应
+        K->>S: AuthenticationProcessor.attachSession()<br/>建立或复用用户与客户端会话
+        K->>S: OAuth2CodeParser.persistCode()<br/>写入一次性授权码数据
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 Location 指向登记的回调<br/>携带 code、state、iss
+        B->>W: GET /callback（应用示例），传递授权响应
         W->>W: 核对请求关联、发行者与错误字段
-        W->>K: POST O/token，授权码、相同回调、verifier 和客户端认证
-        K->>S: 消费授权码，核对客户端、会话和授权范围
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code、code、code_verifier<br/>相同的 redirect_uri 与客户端认证
+        K->>S: OAuth2CodeParser.parseCode()<br/>取出一次性数据，随后检查会话与 PKCE
         alt 换码失败
-            K-->>W: 令牌端点错误
+            K-->>W: 返回协议错误，例如 400 invalid_grant
             W-->>B: 清理本次事务，不建立应用会话
         else 换码成功
-            K-->>W: Access Token、ID Token 和可选 Refresh Token
+            K-->>W: 200 JSON：Access Token、ID Token 和可选 Refresh Token
             W->>W: 用可信配置验证 ID Token，建立本地会话
-            W-->>B: 设置应用会话 Cookie 并重定向到已验证的原页面
-            B->>W: 使用应用会话重新请求订单页
+            W-->>B: 设置本应用的会话 Cookie，302 回原站内页面
+            B->>W: GET /orders（应用示例），携带本地会话 Cookie
             W-->>B: 返回授权范围内的页面
         end
     end
@@ -58,7 +61,7 @@ sequenceDiagram
 ## 服务端时序：浏览器拿到 code 时，哪些状态已经存在？
 
 第一张图中的 `Keycloak` 在下面拆为认证编排、OIDC 协议、一次性数据存储与令牌端点。
-图中展示已通过 Browser Flow 的授权码路径，`POST O/token` 是应用后端发起的另一次 HTTP 请求，不共享浏览器请求的 `KeycloakSession`。
+图中展示已通过 Browser Flow 的授权码路径，`POST /realms/{realm}/protocol/openid-connect/token` 是应用后端发起的另一次 HTTP 请求，不共享浏览器请求的 `KeycloakSession`。
 
 ```mermaid
 sequenceDiagram
@@ -69,30 +72,32 @@ sequenceDiagram
     participant S as 会话与一次性数据
     participant W as 应用后端
     participant T as 令牌端点
-    B->>F: POST L/authenticate，最终认证步骤完成
-    F->>F: authenticationComplete 计算有效范围与下一个动作
+    B->>F: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>浏览器提交当前执行项
+    F->>F: AuthenticationProcessor.authenticationComplete()<br/>计算有效范围与下一个动作
     opt 仍有必需操作或同意
-        F-->>B: 先转入对应页面，不生成授权码
-        B->>F: 提交并通过所需动作
+        F-->>B: AuthenticationManager.redirectToRequiredActions()<br/>302 跳转，尚未生成授权码
+        B->>F: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>此处以更新资料为例
+        F-->>B: 返回资料表单
+        B->>F: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>完成必需动作
     end
-    F->>S: attachSession 创建或复用用户会话，挂接客户端会话
+    F->>S: AuthenticationProcessor.attachSession()<br/>创建或复用用户会话，挂接客户端会话
     S-->>F: ClientSessionContext
-    F->>P: redirectAfterSuccessfulFlow 交给 authenticated
-    P->>S: persistCode 保存期限、回调、scope、nonce 与 PKCE 数据
-    P-->>B: 回调已登记地址，携带 code
-    B->>W: 交给原授权事务的回调处理器
-    W->>T: POST O/token，grant_type=authorization_code
-    T->>T: 选择 Grant，检查客户端、参数与适用的证明
-    T->>S: parseCode 定位关联会话，取出并移除一次性数据
+    F->>P: AuthenticationManager.redirectAfterSuccessfulFlow()<br/>调用 OIDCLoginProtocol.authenticated()
+    P->>S: OAuth2CodeParser.persistCode()<br/>保存期限、回调、scope、nonce 与 PKCE 数据
+    P-->>B: 302 Location 指向回调，携带 code
+    B->>W: GET /callback（应用示例），核对事务关联
+    W->>T: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code
+    T->>T: TokenEndpoint.processGrantRequest()<br/>选择 Grant，检查客户端、参数与适用的证明
+    T->>S: OAuth2CodeParser.parseCode()<br/>定位客户端会话，取出并移除一次性数据
     alt 无法使用该授权码
         T-->>W: invalid_grant，不建立新的应用会话
     else 存在可用的关联数据
-        T->>T: 检查用户、客户端、回调、会话时间和 PKCE
-        T->>S: 恢复有效范围并复核所需同意
+        T->>T: AuthorizationCodeGrantType.process()<br/>校验用户、客户端、回调、会话和 PKCE
+        T->>S: TokenManager.verifyConsentStillAvailable()<br/>恢复有效范围并复核同意
         alt 任一后置条件不成立
             T-->>W: 返回对应错误，不保证原 code 可再次使用
         else 允许签发
-            T->>T: 生成访问令牌，按配置添加刷新令牌和 ID Token
+            T->>T: OAuth2GrantTypeBase.createTokenResponseBuilder()<br/>生成访问令牌，按条件附加刷新令牌和 ID Token
             T-->>W: 返回令牌响应，禁止缓存
         end
     end
@@ -107,6 +112,45 @@ sequenceDiagram
 
 如果后端在换码后超时，不能因为没有收到响应就认定服务端尚未消费授权码。
 应用应结束不确定的事务，必要时发起新的授权请求，不要在多个请求线程同时尝试兑换同一个 `code`。
+
+## HTTP 请求与源码断点
+
+| 图号.步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 1.5 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpoint.process()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L138) → [AuthorizationEndpointChecker.checkRedirectUri()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L148) |
+| 1.10 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) → [UsernamePasswordForm.action()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L56) |
+| 1.14、2.4 | `GET /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionGET()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1202) → [AuthenticationManager.nextActionAfterAuthentication()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1111) |
+| 1.16 | `POST /realms/{realm}/login-actions/consent` | [LoginActionsService.processConsent()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1070) → [AuthenticationProcessor.attachSession()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1159) |
+| 1.22、2.13 | `POST /realms/{realm}/protocol/openid-connect/token` | [TokenEndpoint.processGrantRequest()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/TokenEndpoint.java#L129) → [AuthorizationCodeGrantType.process()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/AuthorizationCodeGrantType.java#L77) → [OAuth2CodeParser.parseCode()](../../services/src/main/java/org/keycloak/protocol/oidc/utils/OAuth2CodeParser.java#L68) |
+| 2.1 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) → [AuthenticationProcessor.authenticationComplete()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1281) |
+| 2.6 | `POST /realms/{realm}/login-actions/required-action` | [LoginActionsService.requiredActionPOST()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L1191) → [UpdateProfile.processAction()](../../services/src/main/java/org/keycloak/authentication/requiredactions/UpdateProfile.java#L69) |
+
+图中其他断点：
+
+- 第 1.7 步：[AuthorizationEndpointBase.createAuthenticationSession()](../../services/src/main/java/org/keycloak/protocol/AuthorizationEndpointBase.java#L181)。
+- 第 1.8 步：[UsernamePasswordForm.authenticate()](../../services/src/main/java/org/keycloak/authentication/authenticators/browser/UsernamePasswordForm.java#L88)。
+- 第 1.11 步：[UserCredentialManager.isValid()](../../model/storage/src/main/java/org/keycloak/credential/UserCredentialManager.java#L72)。
+- 第 1.13、2.3 步：[AuthenticationManager.redirectToRequiredActions()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1128)。
+- 第 2.9 步：[AuthenticationManager.redirectAfterSuccessfulFlow()](../../services/src/main/java/org/keycloak/services/managers/AuthenticationManager.java#L1029)。
+- 第 2.18 步：[TokenManager.verifyConsentStillAvailable()](../../services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java#L916)。
+- 第 2.20 步：[OAuth2GrantTypeBase.createTokenResponseBuilder()](../../services/src/main/java/org/keycloak/protocol/oidc/grants/OAuth2GrantTypeBase.java#L119)。
+
+## 浏览器网络记录里应该看到什么？
+
+假设 Realm 是 `corp`，`orders-web` 是服务端应用，本次用户需要密码登录，最后以授权码模式回到应用。
+下面的参数列只列出用于识别请求的字段名，不是可重放的请求。
+
+| 图 1 步骤 | HTTP 请求 | 本次要核对的字段 | 谁能看到 |
+| --- | --- | --- | --- |
+| 5 | `GET /realms/corp/protocol/openid-connect/auth` | `client_id=orders-web`、`response_type=code`、`scope=openid`、`redirect_uri`、`state`、`nonce`、`code_challenge`、`code_challenge_method=S256` | 浏览器与 Keycloak |
+| 10 | `POST /realms/corp/login-actions/authenticate` | 查询参数里的 `session_code`、`execution`、`client_id`、`tab_id` 等来自表单地址；表单正文交给当前认证器 | 浏览器与 Keycloak |
+| 14、16（可选） | `GET /realms/corp/login-actions/required-action` → `POST /realms/corp/login-actions/consent` | 先看到 `execution=OAUTH_GRANT`，再提交同意或取消；已有合适授权时可以跳过 | 浏览器与 Keycloak |
+| 20 | `GET /callback`（订单应用） | 成功时检查 `code` 与原 `state`，按配置校验 `iss`；错误回调不能用来换码 | 浏览器与应用后端 |
+| 22 | `POST /realms/corp/protocol/openid-connect/token` | 表单正文里的 `grant_type=authorization_code`、`code`、`redirect_uri`、`code_verifier`，以及配置要求的客户端认证 | 应用后端与 Keycloak，通常不出现在浏览器的 Network 面板 |
+
+第 10 步的 `session_code` 用于继续 Keycloak 表单交互，第 20 步的 `code` 才是给应用兑换的 OAuth 授权码。
+如果能看到第 20 步却找不到第 22 步，先查订单应用的回调处理器及后端 HTTP 调用；[SPA 直接换码](04-spa-pkce.md) 则应在浏览器里看到令牌请求。
+排查时只核对字段是否存在和事务是否匹配，不要把表单正文、Cookie、授权码或令牌原文写入日志。
 
 ## 关键判断与应用处理
 

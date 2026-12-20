@@ -1,10 +1,10 @@
 # 37｜读取当前登录用户资料
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **应用拿到令牌后，需要补充昵称、姓名或邮箱**
 
-- 入口：`GET / POST O/userinfo`，使用访问令牌。
+- 入口：`GET / POST /realms/{realm}/protocol/openid-connect/userinfo`，使用访问令牌。
 - 前提：应用使用 OIDC 登录并有对应范围，已通过可信发现文档取得 UserInfo 端点。
 - 结果：返回获准的用户声明或拒绝。
 
@@ -17,18 +17,33 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     C->>C: 读取当前 OIDC 会话中的 Access Token
-    C->>K: GET O/userinfo，Authorization Bearer
-    K->>K: 检查令牌、签名、客户端与适用的持有者约束
+    alt 使用 GET
+        C->>K: GET /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoGet()<br/>Authorization: Bearer
+    else 使用 POST
+        C->>K: POST /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoPost()<br/>使用同一受信端点，按协议提交令牌
+    end
+    K->>K: UserInfoEndpoint.issueUserInfo()<br/>检查令牌、客户端与适用的持有者约束
     K->>S: 查用户、会话与客户端上下文
     alt 无效令牌或不可用的会话
         K-->>C: 返回认证错误
         C->>C: 按刷新资格决定续期或重新授权
     else 请求有效
-        K->>K: 根据范围和 UserInfo 映射器生成声明
+        K->>K: TokenManager.transformUserInfoAccessToken()<br/>按范围和映射器转换 UserInfo 声明
         K-->>C: 返回包含 sub 的 JSON 或协商的签名结果
         C->>C: 检查主体一致性，仅使用业务必需字段
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/userinfo` | [UserInfoEndpoint.issueUserInfoGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/UserInfoEndpoint.java#L133) → [UserInfoEndpoint.issueUserInfo()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/UserInfoEndpoint.java#L174) |
+| 3 | `POST /realms/{realm}/protocol/openid-connect/userinfo` | [UserInfoEndpoint.issueUserInfoPost()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/UserInfoEndpoint.java#L146) → [UserInfoEndpoint.issueUserInfo()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/UserInfoEndpoint.java#L174) |
+
+图中其他断点：
+
+- 第 8 步：[TokenManager.transformUserInfoAccessToken()](../../services/src/main/java/org/keycloak/protocol/oidc/TokenManager.java#L967)。
 
 ## 关键判断与应用处理
 

@@ -1,10 +1,10 @@
 # 79｜安装应用的带外回调兼容页
 
-[所有场景](README.md) · [端点缩写与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
+[所有场景](README.md) · [路径与读图约定](README.md#legend) · [完整路径](../12-http-paths.md)
 
 **维护历史 OOB 客户端时，为什么浏览器只显示结果而没有自动唤起应用？**
 
-- 入口：安装应用历史 URI 对应的 `O/oauth/oob`。
+- 入口：安装应用历史 URI 对应的 `/realms/{realm}/protocol/openid-connect/oauth/oob`。
 - 前提：仅说明历史兼容代码，现代安装应用使用 [05 移动端与桌面应用登录](05-native-pkce.md) 的应用链接或受支持的 loopback 与 PKCE。
 - 结果：浏览器显示兼容结果，未自动建立原生应用会话。
 
@@ -19,20 +19,32 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant U as 用户
     N->>B: 历史客户端启动安装应用授权流程
-    B->>K: 发起使用已登记兼容回调的授权请求
-    K->>K: 按客户端配置验证回调
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>使用登记的带外回调标识
+    K->>K: AuthorizationEndpointChecker.checkRedirectUri()<br/>核对回调与客户端策略
     K-->>B: 返回认证交互
     U->>B: 完成或拒绝登录
-    B->>K: 提交选择
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交本次认证表单
     alt 授权成功且允许该兼容目标
-        K->>S: 保存授权码关联
-        K-->>B: 重定向至服务端带外结果页
-        B->>K: GET O/oauth/oob
+        K->>S: OAuth2CodeParser.persistCode()<br/>保存一次性授权码数据
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>重定向至兼容结果页
+        B->>K: GET /realms/{realm}/protocol/openid-connect/oauth/oob<br/>OIDCLoginProtocolService.installedAppUrnCallback()<br/>访问协议生成的结果地址
         K-->>B: 由 code.ftl 展示结果，不自动建立应用会话
     else 授权出错
         K-->>B: 本地错误页或兼容错误结果
     end
 ```
+
+## HTTP 请求与源码断点
+
+| 步骤 | Keycloak 请求 | Java 入口与关键处理方法 |
+| --- | --- | --- |
+| 2 | `GET /realms/{realm}/protocol/openid-connect/auth` | [AuthorizationEndpoint.buildGet()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpoint.java#L122) → [AuthorizationEndpointChecker.checkRedirectUri()](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/AuthorizationEndpointChecker.java#L148) |
+| 6 | `POST /realms/{realm}/login-actions/authenticate` | [LoginActionsService.authenticateForm()](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L407) → [AuthenticationProcessor.authenticationAction()](../../services/src/main/java/org/keycloak/authentication/AuthenticationProcessor.java#L1057) |
+| 9 | `GET /realms/{realm}/protocol/openid-connect/oauth/oob` | [OIDCLoginProtocolService.installedAppUrnCallback()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCLoginProtocolService.java#L237) |
+
+图中其他断点：
+
+- 第 7 步：[OAuth2CodeParser.persistCode()](../../services/src/main/java/org/keycloak/protocol/oidc/utils/OAuth2CodeParser.java#L49)。
 
 ## 关键判断与应用处理
 
