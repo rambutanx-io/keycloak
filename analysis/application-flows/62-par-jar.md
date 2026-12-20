@@ -8,6 +8,18 @@
 - 前提：启用 PAR 或适用的 Request Object 策略，客户端按要求认证，JAR 使用已登记的验证材料。
 - 结果：引用还原为授权事务，后续仍按响应类型完成。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、19 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4](https://www.rfc-editor.org/rfc/rfc7636.html#section-4) | 该示例仍需在换码时核对 PKCE；PAR 和 JAR 不替代 verifier |
+| 2、3 | [RFC 9101 · JAR](../standards/rfc-9101.md) [§4](https://www.rfc-editor.org/rfc/rfc9101.html#section-4)、[§5.1](https://www.rfc-editor.org/rfc/rfc9101.html#section-5.1)；[RFC 9126 · PAR](../standards/rfc-9126.md) [§3](https://www.rfc-editor.org/rfc/rfc9126.html#section-3) | 仅在同时使用 JAR 时，把受保护的 Request Object 作为 `request` 推送给授权服务器 |
+| 3、6、8 | [RFC 9126 · PAR](../standards/rfc-9126.md) [§2.1](https://www.rfc-editor.org/rfc/rfc9126.html#section-2.1)、[§2.2](https://www.rfc-editor.org/rfc/rfc9126.html#section-2.2)、[§4](https://www.rfc-editor.org/rfc/rfc9126.html#section-4) | 服务器接受 PAR 并返回 `request_uri`，随后由浏览器携引用访问授权端点 |
+| 13、15、16 | [KC · 会话实现](../11-session-models.md) | 转入认证会话和最终消费引用的代码位置由 Keycloak 决定；PAR 引用不是授权码 |
+| 17、19 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 应用用授权响应里的 `code` 换码，不能用 `request_uri` 代替 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,29 +30,29 @@ sequenceDiagram
     participant K as Keycloak
     participant O as 一次性数据存储
     participant S as 会话与用户存储
-    W->>W: 生成 state、nonce、PKCE 和业务授权参数
+    W->>W: 生成 state、nonce、PKCE 和业务授权参数<br/>〔RFC 7636〕
     opt 使用 JAR
-        W->>W: 按客户端策略生成受保护的 Request Object
+        W->>W: 按客户端策略生成受保护的 Request Object<br/>〔RFC 9101 · RFC 9126〕
     end
-    W->>K: POST /realms/{realm}/protocol/openid-connect/ext/par/request<br/>ParEndpoint.request()<br/>客户端认证与推送参数，可带 request 对象
+    W->>K: POST /realms/{realm}/protocol/openid-connect/ext/par/request<br/>ParEndpoint.request()<br/>客户端认证与推送参数，可带 request 对象<br/>〔RFC 9101 · RFC 9126〕
     K->>K: AuthorizationEndpointChecker.checkRedirectUri()<br/>核对登记地址及其他请求条件
     K->>O: ParEndpoint.request()<br/>保存有期限的授权参数
-    K-->>W: 201 返回 request_uri 与 expires_in
+    K-->>W: 201 返回 request_uri 与 expires_in<br/>〔RFC 9126〕
     W-->>B: 302 将浏览器引向本域授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 和 PAR 返回的 request_uri
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 和 PAR 返回的 request_uri<br/>〔RFC 9126〕
     K->>O: AuthzEndpointParParser.getRequestObject()<br/>读取引用对象，核对有效期和客户端关联
     alt 引用不可接受
         K-->>B: 停止本次授权，使用允许的错误处理路径
     else 引用有效
         K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>建立认证会话，保存授权上下文与引用
         K-->>B: AuthenticationProcessor.redirectToFlow()<br/>普通交互式 PAR 请求先返回 302
-        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>跟随 Location 进入当前认证步骤
+        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>跟随 Location 进入当前认证步骤<br/>〔KC〕
         K-->>B: 本例需要用户提交登录表单
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成认证及按需执行的后续操作
-        K->>O: AuthzEndpointParParser.removeRequestObject()<br/>OIDCLoginProtocol.authenticated() 完成授权时消费引用
-        K-->>B: 302 向登记的应用回调返回 code
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成认证及按需执行的后续操作<br/>〔KC〕
+        K->>O: AuthzEndpointParParser.removeRequestObject()<br/>OIDCLoginProtocol.authenticated() 完成授权时消费引用<br/>〔KC〕
+        K-->>B: 302 向登记的应用回调返回 code<br/>〔RFC 6749〕
         B->>W: GET /callback（应用示例），校验事务
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换 code，而不是 request_uri
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换 code，而不是 request_uri<br/>〔RFC 7636 · RFC 6749〕
         K-->>W: 返回令牌集或协议错误
     end
 ```

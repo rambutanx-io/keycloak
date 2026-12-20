@@ -8,6 +8,18 @@
 - 前提：OIDC 客户端具备常规授权码配置，Realm 当前允许自助注册或符合邀请规则。
 - 结果：进入注册流程并保留原客户端上下文。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 5 | [Initiating User Registration via OIDC 1.0](../standards/oidc-prompt-create.md) [§4.1](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | `prompt=create` 请求先展示创建账号体验，不规定如何保存用户，也不保证最终一定创建新身份 |
+| 3、24 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 直接注册同样可以用 PKCE 关联原请求和回调后的换码 |
+| 7、12、15、17、19、21 | [KC · 自助注册](../../docs/guides/server-admin/partials/managing-users/con-user-registration.adoc) | `/registrations` 是 Keycloak 的替代入口，后续资料、邮箱动作和设密表单同样是产品内部接口 |
+| 22、23、24、25 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.1.3](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3) | 成功后回到原应用的授权码流程，没有名为“注册”的独立 OAuth Grant |
+| 12 | 对照：[RFC 7591 · 动态注册](../standards/rfc-7591.md) [§3](https://www.rfc-editor.org/rfc/rfc7591.html#section-3) | 此处创建的是人，动态客户端注册创建的是应用，不能互换 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,13 +32,13 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>B: 点击创建账号
     B->>W: GET /signup（应用示例）
-    W->>W: 保存 state、nonce、verifier 和完成后的站内目标
+    W->>W: 保存 state、nonce、verifier 和完成后的站内目标<br/>〔RFC 7636〕
     alt OIDC 直接注册
         W-->>B: 302 到授权端点，带完整授权参数
-        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>prompt=create，response_type=code
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>prompt=create，response_type=code<br/>〔OIDC prompt=create · OIDC Core〕
     else Keycloak 专用入口
         W-->>B: 302 到专用注册入口，带客户端与回调参数
-        B->>K: GET /realms/{realm}/protocol/openid-connect/registrations<br/>AuthorizationEndpoint.buildGet()<br/>OIDCLoginProtocolService.registrations() 先选注册分支
+        B->>K: GET /realms/{realm}/protocol/openid-connect/registrations<br/>AuthorizationEndpoint.buildGet()<br/>OIDCLoginProtocolService.registrations() 先选注册分支<br/>〔KC〕
     end
     K->>K: AuthorizationEndpoint.process()<br/>核对授权请求和回调，检查注册许可
     alt 当前不允许注册
@@ -34,24 +46,24 @@ sequenceDiagram
     else 可以注册
         K->>S: AuthorizationEndpoint.buildRegister()<br/>选择 Registration Flow，记住应用发起状态
         K-->>B: RegistrationPage.render()<br/>200 register.ftl
-        B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>提交生成的注册表单
+        B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>提交生成的注册表单<br/>〔KC〕
         K->>S: RegistrationUserCreation.success()<br/>创建用户，继续检查必需动作
         opt 需要验证邮箱
             K-->>B: 302 转入验证邮箱动作
-            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL<br/>〔KC〕
             K-->>B: 展示验证提示，等待用户打开邮件链接
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>在原浏览器打开验证链接
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>在原浏览器打开验证链接<br/>〔KC〕
         end
         opt 需要延后设置密码
             K-->>B: 302 进入密码设置
-            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD<br/>〔KC〕
             K-->>B: 200 login-update-password.ftl
-            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>设置初始密码
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>设置初始密码<br/>〔KC〕
         end
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成其他操作后 302 返回授权结果
-        B->>W: GET /callback（应用示例），核对授权事务
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>提交 code、code_verifier 和客户端认证
-        K-->>W: 返回令牌或换码错误
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成其他操作后 302 返回授权结果<br/>〔RFC 6749 · OIDC Core〕
+        B->>W: GET /callback（应用示例），核对授权事务<br/>〔RFC 6749 · OIDC Core〕
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>提交 code、code_verifier 和客户端认证<br/>〔RFC 7636 · RFC 6749 · OIDC Core〕
+        K-->>W: 返回令牌或换码错误<br/>〔RFC 6749 · OIDC Core〕
     end
 ```
 

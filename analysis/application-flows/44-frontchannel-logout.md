@@ -8,6 +8,16 @@
 - 前提：目标应用支持并配置前通道注销及会话关联要求。
 - 结果：参与的应用尝试清理对应本地会话。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1 | [OIDC RP-Initiated Logout 1.0](../standards/oidc-rp-logout.md) [§2](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#rfc.section.2) | 应用请求 Keycloak 结束登录，发起方向是 RP 到 OP |
+| 3、6 | [KC · 注销确认](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L378) | 确认与组织通知页面由 Keycloak 渲染，页面名称不是标准路径 |
+| 5、7 | [OIDC Front-Channel Logout 1.0](../standards/oidc-frontchannel.md) [§3](https://openid.net/specs/openid-connect-frontchannel-1_0.html#rfc.section.3)、[§2](https://openid.net/specs/openid-connect-frontchannel-1_0.html#rfc.section.2) | Keycloak 通过浏览器加载已登记的客户端注销 URI，按配置携带 `iss` 和 `sid` |
+
 ## 交互时序
 
 ```mermaid
@@ -18,16 +28,16 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant R as 下游应用
     participant E as 应用会话
-    B->>K: GET /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>发起 SSO 注销
+    B->>K: GET /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>发起 SSO 注销<br/>〔RP Logout〕
     opt 要求确认
         K-->>B: logout-confirm.ftl
-        B->>K: POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm<br/>LogoutEndpoint.logoutConfirmAction()<br/>提交注销确认
+        B->>K: POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm<br/>LogoutEndpoint.logoutConfirmAction()<br/>提交注销确认<br/>〔KC〕
     end
     K->>S: AuthenticationManager.browserLogout()<br/>枚举关联客户端
-    K->>K: OIDCLoginProtocol.frontchannelLogout()<br/>筛选启用前通道的客户端并收集目标
-    K-->>B: FrontChannelLogoutHandler.renderLogoutPage()<br/>返回前通道注销页
+    K->>K: OIDCLoginProtocol.frontchannelLogout()<br/>筛选启用前通道的客户端并收集目标<br/>〔Front-Channel Logout〕
+    K-->>B: FrontChannelLogoutHandler.renderLogoutPage()<br/>返回前通道注销页<br/>〔KC〕
     loop 每个已选应用
-        B->>R: GET {应用登记的前通道注销地址}<br/>由浏览器加载，按配置携带 iss、sid
+        B->>R: GET {应用登记的前通道注销地址}<br/>由浏览器加载，按配置携带 iss、sid<br/>〔Front-Channel Logout〕
         R->>E: 核对关联并尝试清除本地登录态
         alt 本地状态可定位
             E-->>R: 返回清理完成

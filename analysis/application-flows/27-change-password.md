@@ -8,6 +8,16 @@
 - 前提：允许 UPDATE_PASSWORD，用户存储支持修改，应用创建新的授权事务。
 - 结果：凭据提供商确认修改，应用处理动作结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 4 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 应用从授权端点发起认证，`kc_action=UPDATE_PASSWORD` 属于 Keycloak 扩展 |
+| 7、9、11、13、14 | [KC · 密码更新](../../docs/guides/server-admin/partials/authentication/password-policies.adoc) | 重新验证、取消和写入新凭据受本域流程与密码策略控制，不是 OAuth 密码授权 |
+| 16 | [KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 回调中的 `kc_action_status` 是应用动作结果，不是 OIDC 身份声明 |
+
 ## 交互时序
 
 ```mermaid
@@ -21,24 +31,24 @@ sequenceDiagram
     U->>B: 在应用点击修改密码
     B->>W: GET /settings/password（应用示例），开始新事务
     W-->>B: 302 到授权端点，附本次 state
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PASSWORD
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PASSWORD<br/>〔OIDC Core · KC〕
     K->>S: OIDCLoginProtocol.isReAuthRequiredForKcAction()<br/>有 SSO 时仍需检查认证年龄
     opt 需要主动认证
         K-->>B: 要求重新证明身份
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交已有认证方式
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交已有认证方式<br/>〔KC〕
     end
     K-->>B: 302 到必需动作
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD<br/>〔KC〕
     K-->>B: 200 login-update-password.ftl
     alt 用户取消可选操作
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>取消本次可选动作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>取消本次可选动作<br/>〔KC〕
         K-->>B: AuthenticationManager.setKcActionStatus()<br/>返回 cancelled，原密码未改变
     else 正常提交
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交新密码，仅发送给 Keycloak
-        K->>S: UpdatePassword.processAction()<br/>验证策略并委托凭据管理器写入
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交新密码，仅发送给 Keycloak<br/>〔KC〕
+        K->>S: UpdatePassword.processAction()<br/>验证策略并委托凭据管理器写入<br/>〔KC〕
         K-->>B: 成功则继续回调，失败则留在操作页
     end
-    B->>W: 若收到回调，GET /callback（应用示例）<br/>核对 state 与 kc_action_status
+    B->>W: 若收到回调，GET /callback（应用示例）<br/>核对 state 与 kc_action_status<br/>〔KC〕
 ```
 
 ## HTTP 请求与源码断点

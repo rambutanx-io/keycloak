@@ -8,6 +8,16 @@
 - 前提：部署和终端均支持该 Profile，客户端、消息签名与 ECP 认证流程已配置。
 - 结果：增强客户端中转 SAML 结果，由 SP 验证。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、2、11 | [SAML 2.0 Profiles](../standards/saml-profiles.md) [§4.2](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=21)；[SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.3](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=13) | SP 与增强客户端间使用 ECP 的 PAOS 交互，终端按已确认的地址交回响应 |
+| 4、9 | [SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.2](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=9)；[SAML 2.0 Profiles](../standards/saml-profiles.md) [§4.2](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=21) | 终端与 IdP 之间使用 SOAP；同一 SAML 端点的表单 POST 不代表 SOAP Binding |
+| 6 | [KC · 会话实现](../11-session-models.md) | 当前实现把 ECP 用户会话标记为临时状态 |
+
 ## 交互时序
 
 ```mermaid
@@ -17,19 +27,19 @@ sequenceDiagram
     participant RP as SAML 应用
     participant K as Keycloak
     participant S as 会话与用户存储
-    C->>RP: GET /reports（SP 示例）<br/>声明支持 PAOS / ECP
-    RP-->>C: 返回用于认证的 SAML 请求与接收服务信息
+    C->>RP: GET /reports（SP 示例）<br/>声明支持 PAOS / ECP<br/>〔SAML Profiles · SAML Bindings〕
+    RP-->>C: 返回用于认证的 SAML 请求与接收服务信息<br/>〔SAML Profiles · SAML Bindings〕
     C->>C: 选择受信 IdP，保存请求上下文
-    C->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.soapBinding()<br/>SOAP 请求，Content-Type 为 application/soap+xml 或 text/xml
+    C->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.soapBinding()<br/>SOAP 请求，Content-Type 为 application/soap+xml 或 text/xml<br/>〔SAML Bindings · SAML Profiles〕
     K->>K: SamlEcpProfileService.authenticate()<br/>解析 SOAP，检查客户端是否允许 ECP
-    K->>S: SamlEcpProfileService.newBrowserAuthentication()<br/>被动认证，标记为临时用户会话
+    K->>S: SamlEcpProfileService.newBrowserAuthentication()<br/>被动认证，标记为临时用户会话<br/>〔KC〕
     alt 请求或认证不符合配置
         K-->>C: 返回错误或 SOAP Fault
         C->>C: 放弃本次访问
     else 生成身份响应
-        K-->>C: 返回包含 SAML 结果与响应接收地址的 SOAP 消息
+        K-->>C: 返回包含 SAML 结果与响应接收地址的 SOAP 消息<br/>〔SAML Bindings · SAML Profiles〕
         C->>C: 检查目标接收服务与原上下文
-        C->>RP: POST {SP 的响应接收地址}（配置地址）<br/>转发经过确认的响应
+        C->>RP: POST {SP 的响应接收地址}（配置地址）<br/>转发经过确认的响应<br/>〔SAML Profiles · SAML Bindings〕
         RP-->>C: 验证断言后允许访问或拒绝
     end
 ```

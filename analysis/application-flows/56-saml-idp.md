@@ -8,6 +8,15 @@
 - 前提：目标配置 IDP Initiated SSO URL Name，SP 明确允许此类无先行 AuthnRequest 的登录。
 - 结果：Keycloak 主动向目标 SP 交付 SAML 响应。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、7 | [KC · 门户启动地址](../../docs/guides/server-admin/partials/managing-clients/saml/idp-initiated-login.adoc) | 门户 URL 名及登录表单由 Keycloak 提供，不是标准定义的 SP 请求 |
+| 8、9、10 | [SAML 2.0 Profiles](../standards/saml-profiles.md) [§4.1.5](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=20)；[SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.5](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=21) | IdP 主动发送未由 SP 请求的响应，示例使用 HTTP POST，接收方须支持该模式 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,7 +28,7 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant RP as SAML 应用
     U->>B: 在企业门户点击目标应用
-    B->>K: GET /realms/{realm}/protocol/saml/clients/{client}<br/>SamlService.idpInitiatedSSO()<br/>client 为配置的 URL 名，可带 RelayState
+    B->>K: GET /realms/{realm}/protocol/saml/clients/{client}<br/>SamlService.idpInitiatedSSO()<br/>client 为配置的 URL 名，可带 RelayState<br/>〔KC〕
     K->>S: SamlService.getUrlAndBindingForIdpInitiatedSso()<br/>选择客户端允许的 ACS 和响应绑定
     alt 客户端或目标绑定不可用
         K-->>B: 返回错误，不向任意地址发送断言
@@ -27,11 +36,11 @@ sequenceDiagram
         K->>S: SamlService.getOrCreateLoginSessionForIdpInitiatedSso()<br/>建立登录事务，检查是否已有 SSO
         opt 需要交互
             K-->>B: 返回登录页
-            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证步骤
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证步骤<br/>〔KC〕
         end
-        K-->>B: SamlProtocol.authenticated()<br/>生成发往目标 SP 的响应，本例为 POST Binding
-        B->>RP: POST {SP 的 ACS 地址}（配置地址）<br/>提交 SAMLResponse 和适用的 RelayState
-        RP->>RP: 按允许的主动登录配置验证断言
+        K-->>B: SamlProtocol.authenticated()<br/>生成发往目标 SP 的响应，本例为 POST Binding<br/>〔SAML Profiles · SAML Bindings〕
+        B->>RP: POST {SP 的 ACS 地址}（配置地址）<br/>提交 SAMLResponse 和适用的 RelayState<br/>〔SAML Profiles · SAML Bindings〕
+        RP->>RP: 按允许的主动登录配置验证断言<br/>〔SAML Profiles · SAML Bindings〕
         RP-->>B: 成功后建立应用会话，否则拒绝
     end
 ```

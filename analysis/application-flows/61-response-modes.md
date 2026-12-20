@@ -8,6 +8,16 @@
 - 前提：回调处理器明确允许的传输模式，使用 JARM 时还须配置相应算法与密钥。
 - 结果：客户端按约定模式读取并验证授权响应。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、6、8 | [OAuth Multiple Response Type Encoding Practices](../standards/oauth-response-types.md) [§2.1](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#rfc.section.2.1) | `response_mode` 选择参数传输方式，URL 片段只在浏览器端可见 |
+| 10、11 | [OAuth Form Post Response Mode](../standards/oauth-form-post.md) [§2](https://openid.net/specs/oauth-v2-form-post-response-mode-1_0.html#rfc.section.2) | 授权服务器返回 HTML 表单，由浏览器向应用回调发起 POST |
+| 5、7、9、11 | [JARM · JWT 授权响应模式](../standards/jarm.md) [§2.1](https://openid.net/specs/oauth-v2-jarm.html#section-2.1)、[§2.3](https://openid.net/specs/oauth-v2-jarm.html#section-2.3)、[§2.4](https://openid.net/specs/oauth-v2-jarm.html#section-2.4) | 只有 JWT 变体把响应封装在 `response` 中，须先验证该授权响应再解释其内容 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,21 +28,21 @@ sequenceDiagram
     participant K as Keycloak
     participant W as 应用后端
     C->>B: 选择约定的响应模式并发起授权
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交 response_type 与 response_mode
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交 response_type 与 response_mode<br/>〔OAuth Response Types〕
     K->>K: AuthorizationEndpointChecker.checkResponseType()<br/>校验模式与类型，按需完成认证
     K->>K: OIDCRedirectUriBuilder.fromUri()<br/>根据 response_mode 选择响应构造器
     opt JARM 变体
-        K->>K: OIDCRedirectUriBuilder.JWTRedirectUriBuilder.build()<br/>封装授权响应 JWT，签名并按配置加密
+        K->>K: OIDCRedirectUriBuilder.JWTRedirectUriBuilder.build()<br/>封装授权响应 JWT，签名并按配置加密<br/>〔JARM〕
     end
     alt query 或 query.jwt
-        K-->>B: 302 Location 指向带查询参数的回调
-        B->>W: GET /callback（应用示例），携带参数或 response
+        K-->>B: 302 Location 指向带查询参数的回调<br/>〔OAuth Response Types〕
+        B->>W: GET /callback（应用示例），携带参数或 response<br/>〔JARM〕
     else fragment 或 fragment.jwt
-        K-->>B: 302 Location 指向带片段的回调
-        B->>C: 浏览器端读取 fragment，服务器收不到片段
+        K-->>B: 302 Location 指向带片段的回调<br/>〔OAuth Response Types〕
+        B->>C: 浏览器端读取 fragment，服务器收不到片段<br/>〔JARM〕
     else form_post 或 form_post.jwt
-        K-->>B: 200 返回指向已登记回调地址的自动提交表单
-        B->>W: POST /callback（应用示例），携带字段或 response
+        K-->>B: 200 返回指向已登记回调地址的自动提交表单<br/>〔Form Post〕
+        B->>W: POST /callback（应用示例），携带字段或 response<br/>〔Form Post · JARM〕
     end
     Note over C,W: 实际接收方先验证外层响应，再按结果选择换码或处理错误
 ```

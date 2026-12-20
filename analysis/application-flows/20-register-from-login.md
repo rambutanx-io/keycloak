@@ -8,6 +8,17 @@
 - 前提：Realm 允许该用户注册，已绑定 Registration Flow，用户资料与密码策略已配置。
 - 结果：创建本域用户，满足后续要求后继续原应用授权。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 图号.步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1.4、1.24、1.25、1.26 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | 应用原本发起登录；完成注册和必需动作后才回到原授权码事务 |
+| 1.4、1.26 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 注册页面没有另建应用授权请求，换码时仍使用原事务的 verifier |
+| 1.8、1.11、1.17、1.19、1.21、1.23、2.1、2.7 | [KC · 自助注册](../../docs/guides/server-admin/partials/managing-users/con-user-registration.adoc) | 注册链接、表单动作、验证邮箱后再设密码都是本域实现，点击注册链接并不自动构成 `prompt=create` 请求 |
+| 1.8 | 对照：[Initiating User Registration via OIDC 1.0](../standards/oidc-prompt-create.md) [§4.1](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1) | 只有应用向授权端点传 `prompt=create` 才对应直接注册扩展，见 [第 21 篇](21-register-direct.md) |
+
 ## 交互时序
 
 ```mermaid
@@ -21,14 +32,14 @@ sequenceDiagram
     U->>B: 点击应用登录
     B->>W: GET /orders（应用示例）
     W-->>B: 跳转到授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id、redirect_uri、state 和 PKCE
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id、redirect_uri、state 和 PKCE<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
     K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>建立本次认证进度
     K-->>B: UsernamePasswordForm.authenticate()<br/>登录页给出服务端生成的注册链接
     U->>B: 选择注册
-    B->>K: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>携带 tab_id、client_id 等上下文
+    B->>K: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>携带 tab_id、client_id 等上下文<br/>〔KC〕
     K-->>B: RegistrationPage.render()<br/>按 User Profile 渲染 register.ftl
     U->>B: 填写资料与允许的凭据
-    B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>提交资料和当前表单字段
+    B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>提交资料和当前表单字段<br/>〔KC〕
     K->>K: FormAuthenticationFlow.processAction()<br/>先校验所有适用的 FormAction
     alt 资料不合法或账号冲突
         K-->>B: 返回可修正的提示，不发授权码
@@ -37,19 +48,19 @@ sequenceDiagram
         K->>S: RegistrationPassword.success()<br/>按策略保存密码或安排后续设置
         opt Realm 要求邮箱验证或其他必需操作
             K-->>B: 302 转入必需动作，本例先验证邮箱
-            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL
+            B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL<br/>〔KC〕
             K-->>B: 显示邮箱验证说明
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>用户在原浏览器打开验证链接
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>用户在原浏览器打开验证链接<br/>〔KC〕
             opt 需要继续设置密码
                 K-->>B: 302 指向下一项必需动作
-                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD
+                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=UPDATE_PASSWORD<br/>〔KC〕
                 K-->>B: 200 login-update-password.ftl
-                B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交初始密码
+                B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交初始密码<br/>〔KC〕
             end
         end
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>其他条件满足后 302 回调
-        B->>W: GET /callback（应用示例），校验本次 state
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用本次 code、verifier 和客户端认证
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>其他条件满足后 302 回调<br/>〔OIDC Core · RFC 6749〕
+        B->>W: GET /callback（应用示例），校验本次 state<br/>〔OIDC Core · RFC 6749〕
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用本次 code、verifier 和客户端认证<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
         K-->>W: 返回令牌或换码错误
     end
 ```
@@ -67,7 +78,7 @@ sequenceDiagram
     participant U as RegistrationUserCreation
     participant P as RegistrationPassword
     participant S as 用户与认证会话
-    B->>F: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>从登录页进入注册表单
+    B->>F: GET /realms/{realm}/login-actions/registration<br/>LoginActionsService.registerPage()<br/>从登录页进入注册表单<br/>〔KC〕
     F->>P: RegistrationPassword.buildPage()<br/>判断是否需要先验证邮箱
     alt 启用邮箱验证且不强制在注册页设置密码
         P->>S: 写入延后设置密码的认证 Note
@@ -76,7 +87,7 @@ sequenceDiagram
         P-->>F: 标记 passwordRequired
         F-->>B: 展示资料、密码与确认字段
     end
-    B->>F: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>先验证，再按顺序调用 success
+    B->>F: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>先验证，再按顺序调用 success<br/>〔KC〕
     F->>U: RegistrationUserCreation.validate()<br/>校验资料、唯一性和邀请条件
     F->>P: RegistrationPassword.validate()<br/>按当前分支校验密码或跳过该项
     alt 存在校验错误

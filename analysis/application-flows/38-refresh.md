@@ -8,6 +8,17 @@
 - 前提：客户端持有允许使用的刷新令牌，在线用户和客户端会话仍需有效。
 - 结果：签发新令牌，或结束本地刷新流程。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、8、11 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6)、[§5.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2) | 使用 `grant_type=refresh_token`，区分成功续期与终止性 `invalid_grant` |
+| 6、7 | [KC · 会话实现](../11-session-models.md) | 在线用户会话、客户端会话和本地超时检查由 Keycloak 实现 |
+| 10、12 | [RFC 9700 · OAuth 安全最佳实践](../standards/rfc-9700.md) [§4.14.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14.2) | 发送者约束和刷新令牌轮换是安全措施，不能据此认为每次都返回新刷新令牌 |
+| 13 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 本例用新 Bearer 令牌访问业务 API |
+
 ## 交互时序
 
 ```mermaid
@@ -19,19 +30,19 @@ sequenceDiagram
     participant A as 业务 API
     C->>C: 在发送请求前判断访问令牌已临近过期
     C->>C: 同一会话合并并发刷新请求
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，附刷新令牌和客户端认证
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，附刷新令牌和客户端认证<br/>〔RFC 6749〕
     K->>K: TokenManager.verifyRefreshToken()<br/>核验原刷新令牌，选择合适的 Provider
     K->>K: AbstractRefreshTokenProvider.refreshAccessToken()<br/>默认 Provider 进入会话和刷新资格检查
-    K->>S: TokenManager.validateToken()<br/>核对在线用户会话与客户端关联
-    K->>S: AuthenticationManager.isClientSessionValid()<br/>检查对应的客户端会话有效期
+    K->>S: TokenManager.validateToken()<br/>核对在线用户会话与客户端关联<br/>〔KC〕
+    K->>S: AuthenticationManager.isClientSessionValid()<br/>检查对应的客户端会话有效期<br/>〔KC〕
     alt 刷新资格已丧失
-        K-->>C: 返回 invalid_grant 等终止性错误
+        K-->>C: 返回 invalid_grant 等终止性错误<br/>〔RFC 6749〕
         C->>C: 停止复用本次凭据并按需重新授权
     else 允许刷新
-        K->>S: 按策略更新会话活动和刷新状态
-        K-->>C: 返回新 Access Token 及可能轮换的 Refresh Token
-        C->>C: 安全替换令牌集，释放等待请求
-        C->>A: GET /orders（业务 API 示例），使用新令牌
+        K->>S: 按策略更新会话活动和刷新状态<br/>〔RFC 9700〕
+        K-->>C: 返回新 Access Token 及可能轮换的 Refresh Token<br/>〔RFC 6749〕
+        C->>C: 安全替换令牌集，释放等待请求<br/>〔RFC 9700〕
+        C->>A: GET /orders（业务 API 示例），使用新令牌<br/>〔RFC 6750〕
         A-->>C: 返回业务响应
     end
 ```

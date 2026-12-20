@@ -8,6 +8,16 @@
 - 前提：管理员定义启用的动作、优先级和用户资料规则，或在账号上直接要求某项操作。
 - 结果：待办条件满足后才继续授权。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、14、15 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2) | 应用请求身份并等待授权结果，强制动作完成之前不保证收到授权码 |
+| 4、7、10、12 | [KC · 必需动作](../../docs/guides/server-admin/partials/managing-users/con-required-actions.adoc) | 如何排序、提交和清理更新密码、条款或资料待办由 Keycloak 决定 |
+| 8 | 对照：[OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.4](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.4) | 接受服务条款不同于同意应用获得数据，后者见 [第 09 篇](09-consent.md) |
+
 ## 交互时序
 
 ```mermaid
@@ -19,26 +29,26 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     W-->>B: 302 到正常授权入口
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>本图以本地表单登录为例
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>本图以本地表单登录为例<br/>〔OIDC Core · RFC 6749〕
     K-->>B: 显示登录页
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成浏览器认证
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成浏览器认证<br/>〔KC〕
     K->>S: AuthenticationManager.nextRequiredAction()<br/>评估用户、会话和动作触发条件
     K-->>B: 首项待办触发 302
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端指定的 execution
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端指定的 execution<br/>〔KC〕
     loop 仍有优先执行的动作
         K-->>B: AuthenticationManager.executeAction()<br/>展示条款、资料或密码表单
         U->>B: 接受、提交或拒绝
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作<br/>〔KC〕
         K->>K: SessionCodeChecks.verifyRequiredAction()<br/>检查当前动作是否匹配
         alt 动作完成
-            K->>S: 保存变更并清理对应待办
+            K->>S: 保存变更并清理对应待办<br/>〔KC〕
         else 校验失败
             K-->>B: 展示当前动作的新挑战
         end
     end
     alt 全部要求满足
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成其他授权要求后返回 code
-        B->>W: GET /callback（应用示例），核对事务
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成其他授权要求后返回 code<br/>〔OIDC Core · RFC 6749〕
+        B->>W: GET /callback（应用示例），核对事务<br/>〔OIDC Core · RFC 6749〕
     else 用户拒绝或流程终止
         K-->>B: 返回协议错误或终止页，不发成功结果
     end

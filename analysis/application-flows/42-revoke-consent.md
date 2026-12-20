@@ -8,6 +8,15 @@
 - 前提：使用账户控制台或获准的账户 API，上下文必须指向当前用户和指定应用。
 - 结果：删除对应同意并处理相关离线访问和会话。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、6、8、12 | [KC · 账户 API](../../docs/guides/server-admin/account-console.adoc) | 浏览和删除同意记录使用当前用户的账户 API，不等于 RFC 7009 的令牌撤销请求 |
+| 9 | [OIDC Back-Channel Logout 1.0](../standards/oidc-backchannel.md) [§2.5](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.5) | 在配置并实际触发 OIDC 后通道时，下游接收 `logout_token`，其余注销实现不一定适用 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,19 +28,19 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant R as 下游应用
     U->>B: 在账户中心查看已授权应用
-    B->>K: GET /realms/{realm}/account/applications<br/>AccountRestService.applications()<br/>使用当前用户的账户 API 上下文
+    B->>K: GET /realms/{realm}/account/applications<br/>AccountRestService.applications()<br/>使用当前用户的账户 API 上下文<br/>〔KC〕
     K->>S: 读取当前用户的应用、同意与会话关联
     K-->>B: 返回可管理列表
     U->>B: 选择指定应用并确认撤销
-    B->>K: DELETE /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.revokeConsent()<br/>指定目标客户端标识
+    B->>K: DELETE /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.revokeConsent()<br/>指定目标客户端标识<br/>〔KC〕
     K->>K: 校验当前用户的管理权限并解析客户端
-    K->>S: UserConsentManager.revokeConsentToClient()<br/>尝试撤销同意及对应的离线资格
+    K->>S: UserConsentManager.revokeConsentToClient()<br/>尝试撤销同意及对应的离线资格<br/>〔KC〕
     opt 实际撤销了同意
-        K->>R: POST {应用登记的后通道注销地址}（如已配置）<br/>OIDCLoginProtocol.backchannelLogout()
+        K->>R: POST {应用登记的后通道注销地址}（如已配置）<br/>OIDCLoginProtocol.backchannelLogout()<br/>〔Back-Channel Logout〕
         K->>K: 调用协议提供商的同意撤销回调
     end
     K-->>B: 204 操作已处理
-    B->>K: GET /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.getConsent()<br/>重新读取同意记录
+    B->>K: GET /realms/{realm}/account/applications/{clientId}/consent<br/>AccountRestService.getConsent()<br/>重新读取同意记录<br/>〔KC〕
     K-->>B: 无同意记录时返回 204，不表示第三方数据已删除
 ```
 

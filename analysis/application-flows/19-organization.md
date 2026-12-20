@@ -8,6 +8,16 @@
 - 前提：Realm 已启用组织，用户具备成员关系，客户端已分配组织作用域和所需 Mapper。
 - 结果：得到可验证的组织上下文或拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、9、10、11 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3)、[§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | 标准规定如何申请 scope 和交付身份结果，不指定某个企业组织的含义 |
+| 2、6、7、12 | [KC · 组织作用域](../../docs/guides/server-admin/partials/organizations/mapping-organization-claims.adoc) | `organization`、`organization:alias` 和返回的组织声明是 Keycloak 扩展，API 仍要检查目标租户 |
+| 13、14 | 应用规则 | 从已验证声明选择租户并隔离订单数据由业务系统实现 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,23 +30,23 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant A as 业务 API
     W-->>B: 302 到包含组织 scope 的授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>scope=openid organization
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>scope=openid organization<br/>〔OIDC Core · RFC 6749 · KC〕
     K->>S: OrganizationAuthenticator.authenticate()<br/>查身份来源与可用组织关系
     opt 需要选择组织
         K-->>B: 展示可选组织
         U->>B: 选择本次工作组织
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交组织选择，按绑定方式验证用户
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交组织选择，按绑定方式验证用户<br/>〔KC〕
     end
-    K->>S: 以已验证用户核对目标组织成员关系
+    K->>S: 以已验证用户核对目标组织成员关系<br/>〔KC〕
     alt 指定组织不存在或用户不是成员
         K-->>B: 返回失败，不建立该组织下的业务访问
     else 条件满足
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 应用回调及授权码
-        B->>W: GET /callback（应用示例）
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换本次授权码
-        K-->>W: OrganizationMembershipMapper.setClaim()<br/>按配置输出组织上下文
-        W->>A: GET /orders（业务 API 示例）<br/>在已确定的租户下查询
-        A->>A: 验证令牌并核对订单所属企业
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 应用回调及授权码<br/>〔OIDC Core · RFC 6749〕
+        B->>W: GET /callback（应用示例）<br/>〔OIDC Core · RFC 6749〕
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>兑换本次授权码<br/>〔OIDC Core · RFC 6749〕
+        K-->>W: OrganizationMembershipMapper.setClaim()<br/>按配置输出组织上下文<br/>〔KC〕
+        W->>A: GET /orders（业务 API 示例）<br/>在已确定的租户下查询<br/>〔应用〕
+        A->>A: 验证令牌并核对订单所属企业<br/>〔应用〕
         A-->>W: 返回结果或拒绝跨租户访问
     end
 ```

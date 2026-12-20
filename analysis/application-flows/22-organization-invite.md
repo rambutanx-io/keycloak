@@ -8,6 +8,15 @@
 - 前提：特权管理服务具备组织邀请权限，已配置组织、邮件和可用目标客户端。
 - 结果：目标账号与组织建立对应成员关系。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、2、8、9、13、15、16 | [KC · 组织邀请](../../docs/guides/server-admin/partials/organizations/managing-members.adoc) | 管理服务发邀请，用户以邀请上下文注册或确认成员资格；这不是标准客户端注册，也不是 SCIM 用户供应 |
+| 8 | 对照：[Initiating User Registration via OIDC 1.0](../standards/oidc-prompt-create.md) [§4.1](https://openid.net/specs/openid-connect-prompt-create-1_0.html#section-4.1) | 邀请包含专用 `token` 参数，使用 Keycloak 注册入口不等于调用标准的 `prompt=create` |
+
 ## 交互时序
 
 ```mermaid
@@ -20,9 +29,9 @@ sequenceDiagram
     participant U as 用户
     participant B as 浏览器
     alt 通过邮箱发出新邀请
-        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-user<br/>OrganizationMemberResource.inviteUser()<br/>email 和目标客户端
+        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-user<br/>OrganizationMemberResource.inviteUser()<br/>email 和目标客户端<br/>〔KC〕
     else 明确邀请已有账号
-        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-existing-user<br/>OrganizationMemberResource.inviteExistingUser()<br/>已有用户 id
+        G->>K: POST /admin/realms/{realm}/organizations/{org-id}/members/invite-existing-user<br/>OrganizationMemberResource.inviteExistingUser()<br/>已有用户 id<br/>〔KC〕
     end
     K->>S: 检查目标组织、邀请对象和客户端，记录邀请
     K->>M: 发送与本次邀请关联的链接
@@ -30,9 +39,9 @@ sequenceDiagram
     M-->>U: 呈现邀请邮件
     U->>B: 打开邮件链接
     alt 新用户的注册邀请
-        B->>K: GET /realms/{realm}/protocol/openid-connect/registrations<br/>AuthorizationEndpoint.buildGet()<br/>链接包含 token 与 client_id<br/>先由 AuthorizationEndpoint.register() 处理邀请
+        B->>K: GET /realms/{realm}/protocol/openid-connect/registrations<br/>AuthorizationEndpoint.buildGet()<br/>链接包含 token 与 client_id<br/>先由 AuthorizationEndpoint.register() 处理邀请<br/>〔KC〕
     else 已有用户的确认邀请
-        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>链接包含 key
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>链接包含 key<br/>〔KC〕
     end
     K->>S: 核对邀请状态、组织和目标账号条件
     alt 链接失效或组织不可用
@@ -40,12 +49,12 @@ sequenceDiagram
     else 可接受邀请
         alt 新用户
             K-->>B: 展示注册或配置的身份代理入口
-            B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>以本地注册分支为例，提交邀请上下文
+            B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>以本地注册分支为例，提交邀请上下文<br/>〔KC〕
         else 已有账号
             K-->>B: 要求确认身份或接受邀请
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页重新生成的 actionUri
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页重新生成的 actionUri<br/>〔KC〕
         end
-        K->>S: 完成成员关系并消费对应邀请
+        K->>S: 完成成员关系并消费对应邀请<br/>〔KC〕
         K-->>B: 完成提示或返回已配置的应用目标
     end
 ```

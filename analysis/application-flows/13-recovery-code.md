@@ -8,6 +8,15 @@
 - 前提：Realm 提供恢复码验证步骤，用户已提前完成 [31 生成并保存恢复码](31-enroll-recovery.md)。
 - 结果：本次备用验证完成，已使用的码不能重放。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、4、8、9 | [KC · 恢复码](../../docs/guides/server-admin/partials/authentication/recovery-codes.adoc) | 身份系统签发并按次消费备用恢复码，这些步骤没有单独的 OAuth 或 OIDC Grant |
+| 6、9 | 对照：[RFC 6238 · TOTP](../standards/rfc-6238.md) [§4](https://www.rfc-editor.org/rfc/rfc6238.html#section-4) | 恢复码不是依据时间步生成的 TOTP，不能用 TOTP 规范解释恢复码次序 |
+
 ## 交互时序
 
 ```mermaid
@@ -17,15 +26,15 @@ sequenceDiagram
     participant B as 浏览器
     participant K as Keycloak
     participant S as 会话与用户存储
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交前置认证，本例为密码
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交前置认证，本例为密码<br/>〔KC〕
     K-->>B: 展示可用的验证方式
     U->>B: 选择恢复码
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证方式选择
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前验证方式选择<br/>〔KC〕
     K->>S: 查找该用户的恢复码凭据及进度
     K-->>B: RecoveryAuthnCodesFormAuthenticator.authenticate()<br/>提示使用指定的恢复码
     U->>B: 从离线备份获取并输入
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前恢复码表单
-    K->>S: RecoveryAuthnCodesFormAuthenticator.action()<br/>校验输入并更新凭据使用状态
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前恢复码表单<br/>〔KC〕
+    K->>S: RecoveryAuthnCodesFormAuthenticator.action()<br/>校验输入并更新凭据使用状态<br/>〔KC〕
     alt 当前码有效
         K-->>B: 继续后续流程，必要时提示重新登记
     else 无效或已使用

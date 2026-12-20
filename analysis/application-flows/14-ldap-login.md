@@ -8,6 +8,16 @@
 - 前提：已配置 LDAP 提供商、可信连接、查询范围以及组或角色 Mapper，本例没有本地密码覆盖。
 - 结果：外部账号映射为本域用户并参与授权。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、15、16、17 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | 订单应用只同 Keycloak 交互；回调与换码不交给 LDAP |
+| 5、9 | [KC · 目录映射](../15-user-federation.md) | 本地用户查找、导入和映射是 User Storage 实现，表单本身不是 LDAP 请求 |
+| 7、10 | [RFC 4511 · LDAPv3](../standards/rfc-4511.md) [§4.5](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.5)、[§4.2](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.2) | 目录 Search 查找条目，Bind 验证目录身份，二者不使用 OIDC HTTP 端点 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,26 +30,26 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant D as 企业目录
     W-->>B: 302 到 Keycloak 授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>开始认证
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>开始认证<br/>〔OIDC Core · RFC 6749〕
     K-->>B: UsernamePasswordForm.authenticate()<br/>200 返回 Keycloak 登录页
     U->>B: 在该页输入员工凭据
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交员工凭据
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交员工凭据<br/>〔KC〕
     K->>S: UserStorageManager.getUserByAttribute()<br/>查本地用户与联邦关联
     opt 首次查询或需要刷新目录数据
-        K->>D: 用查询账号查找目录条目与稳定标识
+        K->>D: 用查询账号查找目录条目与稳定标识<br/>〔RFC 4511〕
         D-->>K: 返回属性、用户 DN 与映射信息
-        K->>S: LDAPStorageProvider.importUserFromLDAP()<br/>按配置建立本地用户表示
+        K->>S: LDAPStorageProvider.importUserFromLDAP()<br/>按配置建立本地用户表示<br/>〔KC〕
     end
-    K->>D: LDAPOperationManager.authenticate()<br/>LDAP Bind：通过受保护连接验证员工密码
+    K->>D: LDAPOperationManager.authenticate()<br/>LDAP Bind：通过受保护连接验证员工密码<br/>〔RFC 4511〕
     alt 目录验证不通过
         D-->>K: 返回目录拒绝或验证错误
         K-->>B: 停止或引导适用的后续动作
     else 通过
         D-->>K: 确认身份
         K->>S: 汇总映射、认证要求和会话
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成流程后 302 返回授权码
-        B->>W: GET /callback（应用示例），核对事务
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>由业务后端独立换码
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>完成流程后 302 返回授权码<br/>〔OIDC Core · RFC 6749〕
+        B->>W: GET /callback（应用示例），核对事务<br/>〔OIDC Core · RFC 6749〕
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>由业务后端独立换码<br/>〔OIDC Core · RFC 6749〕
         K-->>W: 返回本域令牌，不返回 LDAP 密码
     end
 ```

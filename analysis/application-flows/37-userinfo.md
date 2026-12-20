@@ -8,6 +8,16 @@
 - 前提：应用使用 OIDC 登录并有对应范围，已通过可信发现文档取得 UserInfo 端点。
 - 结果：返回获准的用户声明或拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、3 | [OIDC Core 1.0](../standards/oidc-core.md) [§5.3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.3.1)；[RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | OIDC 定义 UserInfo 的 GET 与 POST；本例可用 Authorization 头传递访问令牌 |
+| 6、9、10 | [OIDC Core 1.0](../standards/oidc-core.md) [§5.3.2](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.3.2)、[§5.3.3](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.3.3)、[§5.3.4](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.3.4) | 处理成功、错误及主体一致性；不能用返回的邮箱代替 `sub` 核对 |
+| 8 | [KC · 用户资料规则](../../docs/guides/server-admin/partials/managing-users/user-profile.adoc) | 哪些属性最终写入声明取决于有效范围与协议映射器 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,19 +28,19 @@ sequenceDiagram
     participant S as 会话与用户存储
     C->>C: 读取当前 OIDC 会话中的 Access Token
     alt 使用 GET
-        C->>K: GET /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoGet()<br/>Authorization: Bearer
+        C->>K: GET /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoGet()<br/>Authorization: Bearer<br/>〔OIDC Core · RFC 6750〕
     else 使用 POST
-        C->>K: POST /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoPost()<br/>使用同一受信端点，按协议提交令牌
+        C->>K: POST /realms/{realm}/protocol/openid-connect/userinfo<br/>UserInfoEndpoint.issueUserInfoPost()<br/>使用同一受信端点，按协议提交令牌<br/>〔OIDC Core · RFC 6750〕
     end
     K->>K: UserInfoEndpoint.issueUserInfo()<br/>检查令牌、客户端与适用的持有者约束
     K->>S: 查用户、会话与客户端上下文
     alt 无效令牌或不可用的会话
-        K-->>C: 返回认证错误
+        K-->>C: 返回认证错误<br/>〔OIDC Core〕
         C->>C: 按刷新资格决定续期或重新授权
     else 请求有效
-        K->>K: TokenManager.transformUserInfoAccessToken()<br/>按范围和映射器转换 UserInfo 声明
-        K-->>C: 返回包含 sub 的 JSON 或协商的签名结果
-        C->>C: 检查主体一致性，仅使用业务必需字段
+        K->>K: TokenManager.transformUserInfoAccessToken()<br/>按范围和映射器转换 UserInfo 声明<br/>〔KC〕
+        K-->>C: 返回包含 sub 的 JSON 或协商的签名结果<br/>〔OIDC Core〕
+        C->>C: 检查主体一致性，仅使用业务必需字段<br/>〔OIDC Core〕
     end
 ```
 

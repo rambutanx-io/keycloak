@@ -8,6 +8,15 @@
 - 前提：应用已经从部署配置取得可信的 Realm issuer，而不是从未验证的令牌决定信任谁。
 - 结果：确认发行者、可用端点和验证密钥。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、4、5 | [OIDC Discovery 1.0](../standards/oidc-discovery.md) [§3](https://openid.net/specs/openid-connect-discovery-1_0.html#rfc.section.3)、[§4.1](https://openid.net/specs/openid-connect-discovery-1_0.html#rfc.section.4.1)、[§4.3](https://openid.net/specs/openid-connect-discovery-1_0.html#rfc.section.4.3) | 根据可信 issuer 取得 OP 元数据，并核对返回的 `issuer`；不包含 WebFinger 用户发现 |
+| 6、9 | [RFC 7517 · JWK / JWKS](../standards/rfc-7517.md) [§5](https://www.rfc-editor.org/rfc/rfc7517.html#section-5)；[OIDC Discovery 1.0](../standards/oidc-discovery.md) [§3](https://openid.net/specs/openid-connect-discovery-1_0.html#rfc.section.3) | `jwks_uri` 来自元数据，返回的是 JWK Set，`/certs` 是本域端点名 |
+
 ## 交互时序
 
 ```mermaid
@@ -17,16 +26,16 @@ sequenceDiagram
     participant K as Keycloak
     participant J as 密钥服务
     C->>C: 读取可信 issuer 和配置的客户端标识
-    C->>K: GET /realms/{realm}/.well-known/openid-configuration<br/>RealmsResource.getWellKnown()
+    C->>K: GET /realms/{realm}/.well-known/openid-configuration<br/>RealmsResource.getWellKnown()<br/>〔OIDC Discovery〕
     K->>K: OIDCWellKnownProvider.getConfig()<br/>解析本域的端点与协商能力
-    K-->>C: 返回 issuer、授权端点、令牌端点和 jwks_uri
+    K-->>C: 返回 issuer、授权端点、令牌端点和 jwks_uri<br/>〔OIDC Discovery〕
     alt 发行者与预期不一致
-        C->>C: 拒绝该配置，停止发起登录
+        C->>C: 拒绝该配置，停止发起登录<br/>〔OIDC Discovery〕
     else 匹配
-        C->>K: GET /realms/{realm}/protocol/openid-connect/certs<br/>OIDCLoginProtocolService.certs()<br/>读取发现文档中的 jwks_uri
+        C->>K: GET /realms/{realm}/protocol/openid-connect/certs<br/>OIDCLoginProtocolService.certs()<br/>读取发现文档中的 jwks_uri<br/>〔RFC 7517 · OIDC Discovery〕
         K->>J: JWKSServerUtils.getRealmJwks()<br/>选择允许公开的 Realm 验证密钥
         J-->>K: 返回公钥集合
-        K-->>C: 返回 JWKS
+        K-->>C: 返回 JWKS<br/>〔RFC 7517 · OIDC Discovery〕
         C->>C: 缓存元数据和密钥，按库策略处理轮换
     end
 ```

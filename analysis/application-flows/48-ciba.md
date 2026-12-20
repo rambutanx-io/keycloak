@@ -8,6 +8,17 @@
 - 前提：机密客户端启用 CIBA，已接入登录提示解析器和认证渠道，Ping 模式还需客户端通知端点。
 - 结果：客户端用 auth_req_id 获取令牌或拒绝结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、6 | [OIDC CIBA Core 1.0](../standards/oidc-ciba.md) [§7.1](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7.1)、[§7.3](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.7.3) | 客户端提交用户提示并取得 `auth_req_id`，此时用户尚未批准 |
+| 3、13 | [KC · 认证渠道适配](../../services/src/main/java/org/keycloak/protocol/oidc/grants/ciba/endpoints/BackchannelAuthenticationCallbackEndpoint.java#L74) | Keycloak 与独立认证渠道对接，`/auth/callback` 接收的是渠道结果，不是 CIBA 给客户端的 Ping 通知 |
+| 7、17、18 | [OIDC CIBA Core 1.0](../standards/oidc-ciba.md) [§10.1](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.10.1)、[§11](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.11) | 客户端用 CIBA Grant 向令牌端点取结果；等待状态不同于拒绝 |
+| 15 | [OIDC CIBA Core 1.0](../standards/oidc-ciba.md) [§9](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.9)、[§10.2](https://openid.net/specs/openid-client-initiated-backchannel-authentication-core-1_0.html#rfc.section.10.2) | 仅 Ping 模式调用已登记的客户端通知地址，通知抵达后仍要取令牌 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,29 +30,29 @@ sequenceDiagram
     participant H as 认证渠道
     participant T as 认证设备
     participant U as 用户
-    C->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth<br/>BackchannelAuthenticationEndpoint.processGrantRequest()<br/>客户端认证、scope、登录提示与可选绑定消息
+    C->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth<br/>BackchannelAuthenticationEndpoint.processGrantRequest()<br/>客户端认证、scope、登录提示与可选绑定消息<br/>〔CIBA〕
     K->>K: BackchannelAuthenticationEndpoint.resolveUser()<br/>根据配置的提示解析用户
-    K->>H: POST {配置的认证渠道地址}（HTTP 渠道示例）<br/>HttpAuthenticationChannelProvider.requestAuthentication()
+    K->>H: POST {配置的认证渠道地址}（HTTP 渠道示例）<br/>HttpAuthenticationChannelProvider.requestAuthentication()<br/>〔KC〕
     H-->>K: 确认请求已受理
     K->>S: BackchannelAuthenticationEndpoint.storeAuthenticationRequest()<br/>建立待确认记录及期限
-    K-->>C: 200 auth_req_id、expires_in 与适用的 interval
+    K-->>C: 200 auth_req_id、expires_in 与适用的 interval<br/>〔CIBA〕
     opt poll 模式，用户尚未完成确认
-        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>按间隔查询 auth_req_id
+        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>按间隔查询 auth_req_id<br/>〔CIBA〕
         K-->>C: 400 authorization_pending，按规则继续等待
     end
     H->>T: 向已登记设备展示待确认业务
     T-->>U: 展示发起方和绑定消息
     U->>T: 独立确认或拒绝
     T->>H: 返回认证结果
-    H->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth/callback<br/>BackchannelAuthenticationCallbackEndpoint.processAuthenticationChannelResult()<br/>渠道认证和独立认证结果
+    H->>K: POST /realms/{realm}/protocol/openid-connect/ext/ciba/auth/callback<br/>BackchannelAuthenticationCallbackEndpoint.processAuthenticationChannelResult()<br/>渠道认证和独立认证结果<br/>〔KC〕
     K->>S: 记录批准或拒绝状态
     alt ping 模式
-        K->>C: POST {客户端登记的通知地址}<br/>BackchannelAuthenticationCallbackEndpoint.sendClientNotificationRequest()<br/>通知客户端取结果，不投递令牌
+        K->>C: POST {客户端登记的通知地址}<br/>BackchannelAuthenticationCallbackEndpoint.sendClientNotificationRequest()<br/>通知客户端取结果，不投递令牌<br/>〔CIBA〕
     else poll 模式
         C->>C: 继续按 interval 查询，不依赖推送通知
     end
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>CIBA grant_type 与 auth_req_id
-    K-->>C: 返回令牌集，或拒绝、等待、过期错误
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ CibaGrantType.process()<br/>CIBA grant_type 与 auth_req_id<br/>〔CIBA〕
+    K-->>C: 返回令牌集，或拒绝、等待、过期错误<br/>〔CIBA〕
 ```
 
 ## HTTP 请求与源码断点

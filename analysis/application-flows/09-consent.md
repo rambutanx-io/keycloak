@@ -8,6 +8,17 @@
 - 前提：客户端和范围正确配置同意要求及展示文字，用户知道正在授权哪个应用。
 - 结果：同意后继续授权，拒绝时不颁发本次授权码。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 图号.步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1.2、1.3、2.1 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)、[§3.1.2.4](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.4) | `scope` 表达申请范围，`prompt=consent` 表达交互要求，授权服务器取得授权决定 |
+| 1.5、1.8、2.6、2.8、2.13 | [KC · 同意记录](../business-domains/13-consent.md) | 同意页、`OAUTH_GRANT` 执行项与可复用记录属于 Keycloak；表单 POST 不是 OAuth 令牌端点 |
+| 1.10、1.11、2.10 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2.1)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.6](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.6) | 用户拒绝时按受信回调处理 `access_denied` 和 `state` |
+| 1.13、1.14、1.15、2.15、2.16 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 成功才有 `code`，换码还须满足原请求条件及本域同意检查 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,25 +30,25 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     W-->>B: 302 到授权端点，请求 openid profile email
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交授权请求，假设已有 SSO
-    K->>S: AuthenticationManager.nextRequiredAction()<br/>核对必需动作、当前范围与既有同意
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交授权请求，假设已有 SSO<br/>〔RFC 6749 · OIDC Core〕
+    K->>S: AuthenticationManager.nextRequiredAction()<br/>核对必需动作、当前范围与既有同意<br/>〔RFC 6749 · OIDC Core〕
     alt 本次需要展示同意页
         K-->>B: 302 转向同意步骤
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT<br/>〔KC〕
         K-->>B: AuthenticationManager.getClientScopesToApproveOnConsentScreen()<br/>显示应用与待批准的数据范围
         U->>B: 决定接受或拒绝
-        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交表单上下文与选择
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交表单上下文与选择<br/>〔KC〕
     else 无需新增同意
         K->>K: AuthenticationManager.getEffectiveGrantedConsent()<br/>沿用有效的已有授权
     end
     alt 用户拒绝
-        K-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied 和 state
-        B->>W: GET /callback（应用示例），处理 error 与 state
+        K-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied 和 state<br/>〔RFC 6749 · OIDC Core〕
+        B->>W: GET /callback（应用示例），处理 error 与 state<br/>〔RFC 6749 · OIDC Core〕
     else 用户接受或已有同意
         K->>S: UserConsentManager.updateConsent()<br/>仅在确有新增持久范围时更新
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 重定向回调并附授权码
-        B->>W: GET /callback（应用示例），交付授权结果
-        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 重定向回调并附授权码<br/>〔RFC 6749〕
+        B->>W: GET /callback（应用示例），交付授权结果<br/>〔RFC 6749〕
+        W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code<br/>〔RFC 6749〕
         K->>S: TokenManager.verifyConsentStillAvailable()<br/>核对已授予范围仍可用
         K-->>W: 返回获准的令牌集或范围错误
     end
@@ -57,31 +68,31 @@ sequenceDiagram
     participant S as 用户同意存储
     participant W as 应用后端
     participant T as 授权码 Grant
-    M->>M: AuthenticationManager.nextRequiredAction()<br/>先处理优先执行的其他必需动作
+    M->>M: AuthenticationManager.nextRequiredAction()<br/>先处理优先执行的其他必需动作<br/>〔RFC 6749 · OIDC Core〕
     M->>S: AuthenticationManager.getEffectiveGrantedConsent()<br/>读取适用的既有同意
     M->>M: AuthenticationManager.getClientScopesToApproveOnConsentScreen()<br/>计算需要展示的范围
     alt 无待批准范围且不必再确认
         M-->>B: 按原协议继续
     else 需要用户选择
         M-->>B: AuthenticationManager.redirectToRequiredActions()<br/>302 转向同意步骤
-        B->>L: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        B->>L: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT<br/>〔KC〕
         L-->>B: 200 login-oauth-grant.ftl
-        B->>L: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>带当前表单上下文
+        B->>L: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>带当前表单上下文<br/>〔KC〕
         L->>L: SessionCodeChecks.verifyRequiredAction()<br/>校验会话和当前 OAUTH_GRANT 动作
         alt 用户取消
-            L-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied，不追加同意
+            L-->>B: OIDCLoginProtocol.sendError()<br/>302 回调 access_denied，不追加同意<br/>〔RFC 6749 · OIDC Core〕
         else 用户同意
             L->>S: UserConsentManager.getConsentByClient()<br/>读取或创建用户对本应用的同意
             L->>L: LoginActionsService.checkGranted()<br/>区分持久授权与每次都需确认的范围
             opt 存在新授予的可保存范围
-                L->>S: UserConsentManager.updateConsent()<br/>更新获准范围
+                L->>S: UserConsentManager.updateConsent()<br/>更新获准范围<br/>〔KC〕
             end
             L->>M: AuthenticationManager.redirectAfterSuccessfulFlow()<br/>挂接会话后交给具体协议
-            M-->>B: OIDCLoginProtocol.authenticated()<br/>302 给应用的回调带授权码
+            M-->>B: OIDCLoginProtocol.authenticated()<br/>302 给应用的回调带授权码<br/>〔RFC 6749〕
         end
     end
     opt 应用已经收到 code 并发起换码
-        W->>T: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code
+        W->>T: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code<br/>〔RFC 6749〕
         T->>S: TokenManager.verifyConsentStillAvailable()<br/>核对换码时的状态
         S-->>T: 返回当前状态，决定是否继续签发
     end

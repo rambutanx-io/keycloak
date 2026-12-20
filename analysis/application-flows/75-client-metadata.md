@@ -8,6 +8,17 @@
 - 前提：实验性 `CIMD`，需显式配置客户端策略、可信来源与元数据要求。
 - 结果：受理并解析客户端，或阻止进入登录。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、6、8 | [Client ID Metadata Document（草案 -00）](../standards/oauth-cimd.md) [§3](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html#section-3)、[§4.1](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html#section-4.1)、[§4.5](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-00.html#section-4.5) | `client_id` 是元数据 URL，由授权服务器按受信策略读取；这里按仓库清单引用的草案 -00 标注，功能为实验性 |
+| 5、9 | [KC · 客户端策略](../../docs/guides/server-admin/managing-clients.adoc) | 元数据缓存和持久化客户端记录由当前 Provider 决定，不能假定每次授权都重新下载 |
+| 11、14 | [KC · 同意记录](../business-domains/13-consent.md) | 本域展示和处理同意页面，元数据发现不意味着得到用户批准 |
+| 15、16、17 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 元数据被接受之后，应用仍须完成授权事务和换码 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,27 +30,27 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant U as 用户
     C->>B: 发起以元数据 URL 为 client_id 的授权
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 为获准的元数据 URL
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>client_id 为获准的元数据 URL<br/>〔CIMD 草案〕
     K->>K: AbstractClientIdMetadataDocumentExecutor.verifyAuthorizationRequest()<br/>先检查当前请求和客户端策略
     alt 请求未命中允许策略或地址不合规
         K-->>B: 终止，不向不可信回调发送结果
     else 策略允许
-        K->>S: AbstractPersistentClientIdMetadataDocumentProvider.determineFetchOperation()<br/>判定创建、刷新或复用元数据
+        K->>S: AbstractPersistentClientIdMetadataDocumentProvider.determineFetchOperation()<br/>判定创建、刷新或复用元数据<br/>〔KC〕
         opt 需要获取受信文档
-            K->>C: GET {受信 client_id URL}（客户端发布的地址）<br/>AbstractClientIdMetadataDocumentExecutor.fetchClientMetadata()
+            K->>C: GET {受信 client_id URL}（客户端发布的地址）<br/>AbstractClientIdMetadataDocumentExecutor.fetchClientMetadata()<br/>〔CIMD 草案〕
             C-->>K: 返回客户端声明
-            K->>K: AbstractClientIdMetadataDocumentExecutor.verifyClientMetadata()<br/>核对客户端属性与回调条件
-            K->>S: 保存或更新符合策略的配置
+            K->>K: AbstractClientIdMetadataDocumentExecutor.verifyClientMetadata()<br/>核对客户端属性与回调条件<br/>〔CIMD 草案〕
+            K->>S: 保存或更新符合策略的配置<br/>〔KC〕
         end
         K-->>B: 完成身份认证后，本例需要用户同意
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>进入待授权步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>进入待授权步骤<br/>〔KC〕
         K-->>B: 展示申请的范围
         U->>B: 决定是否继续
-        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交决定
-        K-->>B: 返回授权码或拒绝结果
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交决定<br/>〔KC〕
+        K-->>B: 返回授权码或拒绝结果<br/>〔RFC 6749〕
         opt 已取得 code 并验证回调
-            B->>C: GET /callback（应用示例）
-            C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按标准授权码流程换码
+            B->>C: GET /callback（应用示例）<br/>〔RFC 6749〕
+            C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按标准授权码流程换码<br/>〔RFC 6749〕
             K-->>C: 返回令牌或错误
         end
     end

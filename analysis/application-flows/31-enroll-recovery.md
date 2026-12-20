@@ -8,6 +8,15 @@
 - 前提：Realm 已启用恢复码功能与对应的登记动作，Browser Flow 也应提供使用恢复码的入口。
 - 结果：用户确认后建立恢复码凭据。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 应用以 `kc_action` 指定生成恢复码动作，标准部分仅是外层授权请求 |
+| 5、8、11、13 | [KC · 恢复码](../../docs/guides/server-admin/partials/authentication/recovery-codes.adoc) | 生成、确认、持久化备用恢复码及返回动作状态是 Keycloak 机制，不属于 HOTP 或 TOTP |
+
 ## 交互时序
 
 ```mermaid
@@ -19,20 +28,20 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     W-->>B: 跳转到带恢复码动作的授权请求
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_RECOVERY_AUTHN_CODES
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_RECOVERY_AUTHN_CODES<br/>〔OIDC Core · KC〕
     K->>S: 检查动作要求与当前身份
     K-->>B: 302 至恢复码动作
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>请求登记页面
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>请求登记页面<br/>〔KC〕
     K-->>B: 显示恢复码和确认说明
     U->>B: 保存到个人安全位置后确认
-    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交保存确认
+    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交保存确认<br/>〔KC〕
     K->>K: RecoveryAuthnCodesAction.processAction()<br/>对照本次认证会话的生成状态
     alt 未通过校验
         K-->>B: 再次展示登记页面
     else 校验通过
-        K->>S: 创建恢复码凭据并清理临时材料
+        K->>S: 创建恢复码凭据并清理临时材料<br/>〔KC〕
         K-->>B: 继续原授权流程
-        B->>W: GET /callback（应用示例）<br/>只传动作状态，不携带恢复码
+        B->>W: GET /callback（应用示例）<br/>只传动作状态，不携带恢复码<br/>〔KC〕
     end
 ```
 

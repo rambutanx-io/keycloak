@@ -8,6 +8,17 @@
 - 前提：Docker 协议默认关闭，需要启用并让 Registry 信任正确的签发者和验证材料。
 - 结果：镜像客户端取得仓库受限令牌并重试原操作。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、3 | [Distribution Registry v2 Token Authentication](../standards/docker-registry.md) [认证挑战](https://distribution.github.io/distribution/spec/auth/token/#how-to-authenticate)；[RFC 6750 · Bearer](../standards/rfc-6750.md) [§3](https://www.rfc-editor.org/rfc/rfc6750.html#section-3) | 先从 Registry 的 Bearer 挑战读取令牌服务地址和授权范围 |
+| 4、8 | [Distribution Registry v2 Token Authentication](../standards/docker-registry.md) [令牌请求](https://distribution.github.io/distribution/spec/auth/token/#requesting-a-token) | 仓库协议约定的 `service`、`scope` 和令牌响应，不是 OAuth 授权码换码 |
+| 6 | [KC · 会话实现](../11-session-models.md) | Docker 使用临时用户上下文，不建立持续的浏览器 SSO 会话 |
+| 9 | [Distribution Registry v2 Token Authentication](../standards/docker-registry.md) [出示令牌](https://distribution.github.io/distribution/spec/auth/token/#using-the-bearer-token)；[RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 客户端向镜像仓库出示令牌，实际镜像权限仍由仓库核对 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,16 +30,16 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>C: 请求拉取目标镜像
-    C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）
-    Z-->>C: 401 Bearer 挑战，包含 realm、service 和 scope
-    C->>K: GET /realms/{realm}/protocol/docker-v2/auth<br/>DockerEndpoint.build()<br/>按受信挑战提供 service、scope 和适用的认证信息
+    C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）<br/>〔Registry v2 · RFC 6750〕
+    Z-->>C: 401 Bearer 挑战，包含 realm、service 和 scope<br/>〔Registry v2 · RFC 6750〕
+    C->>K: GET /realms/{realm}/protocol/docker-v2/auth<br/>DockerEndpoint.build()<br/>按受信挑战提供 service、scope 和适用的认证信息<br/>〔Registry v2〕
     K->>K: DockerEndpoint.checkService()<br/>验证目标服务和客户端，核对 scope
-    K->>S: DockerEndpoint.updateAuthenticationSession()<br/>设置 Docker 协议及临时会话，执行认证流程
+    K->>S: DockerEndpoint.updateAuthenticationSession()<br/>设置 Docker 协议及临时会话，执行认证流程<br/>〔KC〕
     alt 认证不成立
         K-->>C: 返回错误，不提供有效令牌
     else 允许签发
-        K-->>C: DockerAuthV2Protocol.authenticated()<br/>返回仓库令牌及获准的访问范围
-        C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）<br/>携带 Bearer 令牌重试
+        K-->>C: DockerAuthV2Protocol.authenticated()<br/>返回仓库令牌及获准的访问范围<br/>〔Registry v2〕
+        C->>Z: GET /v2/{name}/manifests/{reference}（镜像仓库示例）<br/>携带 Bearer 令牌重试<br/>〔Registry v2 · RFC 6750〕
         Z->>Z: 核对令牌与目标仓库操作
         Z-->>C: 返回镜像数据或权限拒绝
     end

@@ -8,6 +8,15 @@
 - 前提：已有可用的替代验证方式，用户有权管理目标凭据，优先使用账户控制台发起。
 - 结果：指定凭据删除，或明确取消与拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | `delete_credential:{id}` 是参数化的产品动作，凭据 ID 不是 OIDC 的用户 `sub` |
+| 7、9、12、13、15 | [KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 本域核对当前身份和目标凭据并处理确认或取消；删除凭据不等于撤销 OAuth 令牌 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,23 +29,23 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 选择要移除的旧设备
     AP->>B: 请求参数化删除动作
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_credential:{credentialId}
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_credential:{credentialId}<br/>〔OIDC Core · KC〕
     K->>S: 检查身份与操作要求，解析目标凭据类型
     alt 不存在或不允许移除
         K-->>B: 返回失败，不删除其他凭据
     else 允许继续
         opt 需要再次验证已有因素
             K-->>B: 显示验证页
-            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成所需的再次验证
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成所需的再次验证<br/>〔KC〕
         end
         K-->>B: 302 至删除动作
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端生成的动作地址
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>使用服务端生成的动作地址<br/>〔KC〕
         K-->>B: 200 delete-credential.ftl
         U->>B: 确认或取消
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次操作
-        K->>S: DeleteCredentialAction.processAction()<br/>确认并通过检查后才移除目标凭据
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次操作<br/>〔KC〕
+        K->>S: DeleteCredentialAction.processAction()<br/>确认并通过检查后才移除目标凭据<br/>〔KC〕
         K-->>B: 返回相应动作结果
-        B->>AP: GET /callback（应用示例）<br/>核对操作结果，再刷新凭据列表
+        B->>AP: GET /callback（应用示例）<br/>核对操作结果，再刷新凭据列表<br/>〔KC〕
     end
 ```
 

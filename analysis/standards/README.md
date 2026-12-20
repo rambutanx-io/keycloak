@@ -2,7 +2,8 @@
 
 [返回源码阅读指南](../README.md) · [仓库规范清单](../../docs/guides/securing-apps/specifications.adoc) · [特性定义](../../common/src/main/java/org/keycloak/common/Profile.java) · [OpenID 一致性测试](../../tests/conformance/README.md)
 
-这里按**一份规范一篇文档**组织，共 91 篇，覆盖当前仓库清单的 **52 项**，另外补充 39 项能定位到源码的协议、行业配置和平台集成。
+这里按**一份规范一篇文档**组织，共 93 篇，覆盖当前仓库清单的 **52 项**，另外补充 41 项能定位到源码的协议、行业配置和平台集成。
+如果已经知道要研究的标准，可以从[标准与规范反查应用流程](../application-flows/README.md#by-standard)，按图中的步骤号找到 HTTP 请求、Java 入口和适用条款。
 基线为 `f6404f22b0` 的 Keycloak 实现，行号用于定位该快照，后续版本优先按类名和方法名搜索。
 每篇先解释用户可见的功能，再按顺序列出入口、处理方法、输出或状态变化，最后给出实现边界和可核对的测试。
 
@@ -79,6 +80,7 @@ Realm、SPI、`KeycloakSession`、认证 Flow 和管理控制台属于 Keycloak 
 | 资源服务器在线查询令牌是否活跃 | [RFC 7662 · Token Introspection](rfc-7662.md) | 支持 |
 | 客户端通知授权服务器撤销令牌 | [RFC 7009 · Token Revocation](rfc-7009.md) | 支持 |
 | 把授权码兑换与最初发起授权的客户端实例关联起来 | [RFC 7636 · PKCE](rfc-7636.md) | 支持 |
+| 移动端或桌面应用使用系统浏览器并接收回调 | [RFC 8252 · OAuth 2.0 for Native Apps](rfc-8252.md) | 补充 · 原生客户端最佳实践 |
 | 客户端用标准元数据申请创建应用注册 | [RFC 7591 · Dynamic Client Registration](rfc-7591.md) | 支持 |
 | 客户端读取、修改和删除自己的注册信息 | [RFC 7592 · Dynamic Client Registration Management](rfc-7592.md) | 支持 |
 | 客户端使用证书认证，或要求出示令牌时持有对应证书 | [RFC 8705 · OAuth mTLS 与证书绑定令牌](rfc-8705.md) | 支持 |
@@ -131,6 +133,7 @@ Realm、SPI、`KeycloakSession`、认证 Flow 和管理控制台属于 Keycloak 
 | --- | --- | --- |
 | 企业应用用 XML 断言登录，或把登录转交上游 SAML IdP | [OASIS SAML 2.0 · SSO 与 SLO](saml-2.md) | 支持 · 部分场景 |
 | 在 HTTP Redirect、POST、Artifact 等方式间传送 SAML 消息 | [SAML 2.0 Bindings](saml-bindings.md) | 补充 · 绑定子集 |
+| 判断 SP、IdP 或增强客户端在登录和注销中的交互顺序 | [SAML 2.0 Profiles](saml-profiles.md) | 补充 · 场景子集 |
 | 发布或导入实体标识、服务端点、绑定与证书 | [SAML 2.0 Metadata](saml-metadata.md) | 补充 · 元数据交换 |
 | 使用公钥凭据做第二因素或无密码登录 | [W3C Web Authentication Level 2](webauthn-2.md) | 支持 |
 | 基于递增计数器的动态口令 | [RFC 4226 · HOTP](rfc-4226.md) | 补充 · 计数器凭据 |

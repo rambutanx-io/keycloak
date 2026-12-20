@@ -8,6 +8,18 @@
 - 前提：公开客户端启用授权码与 PKCE S256，精确配置回调和允许的 Web Origins。
 - 结果：浏览器中的 OIDC 客户端取得目标 API 访问令牌。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 4、8、10 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-2.1)、[§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1) | 浏览器中的公开客户端处理回调并换码，不能把打包进前端的固定值当作机密客户端凭据 |
+| 2、4、10 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.2](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.2)、[§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5)；[RFC 9700 · OAuth 安全最佳实践](../standards/rfc-9700.md) [§2.1.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1) | 请求使用 S256；跨域读取响应所需的 CORS 配置不是 PKCE 的一部分 |
+| 6 | [KC · 登录表单](../06-browser-flow.md) | 登录页由身份系统提供，浏览器提交凭据的目的地不是 SPA 回调 |
+| 13 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3.7) | 在建立身份状态前校验 ID Token 和原事务 |
+| 14 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 本例采用 Bearer 访问 API，用户身份令牌不是 API 凭据 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,23 +31,23 @@ sequenceDiagram
     participant K as Keycloak
     participant A as 业务 API
     U->>P: 点击登录
-    P->>P: 创建独立 state、nonce 和 verifier，计算 S256 challenge
+    P->>P: 创建独立 state、nonce 和 verifier，计算 S256 challenge<br/>〔RFC 7636 · RFC 9700〕
     P->>B: 通过顶层导航打开授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，code_challenge_method=S256
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，code_challenge_method=S256<br/>〔RFC 6749 · OIDC Core · RFC 7636 · RFC 9700〕
     K-->>B: 需交互时返回登录页，已有合格 SSO 可跳过表单
     opt 需要登录交互
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用服务端生成的 action
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用服务端生成的 action<br/>〔KC〕
     end
     K-->>B: OIDCLoginProtocol.authenticated()<br/>302 回到 SPA 的已登记回调
-    B->>P: GET /callback（SPA 示例）<br/>脚本加载后读取 code 和 state
+    B->>P: GET /callback（SPA 示例）<br/>脚本加载后读取 code 和 state<br/>〔RFC 6749 · OIDC Core〕
     P->>P: 校验事务与发行者，清理 URL 中的临时参数
-    P->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>跨源提交 client_id、code、code_verifier 和回调
+    P->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>跨源提交 client_id、code、code_verifier 和回调<br/>〔RFC 6749 · OIDC Core · RFC 7636 · RFC 9700〕
     alt 验证失败或浏览器无法读取响应
         P->>P: 放弃本次事务，提示重新登录，检查 CORS 与服务器结果
     else 换码成功
         K-->>P: 返回令牌集
-        P->>P: OIDC 库校验身份结果并管理令牌生命周期
-        P->>A: GET /orders（业务 API 示例）<br/>携带 Access Token
+        P->>P: OIDC 库校验身份结果并管理令牌生命周期<br/>〔OIDC Core〕
+        P->>A: GET /orders（业务 API 示例）<br/>携带 Access Token<br/>〔RFC 6750〕
         A-->>P: 返回业务结果或鉴权错误
     end
 ```

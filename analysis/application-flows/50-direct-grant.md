@@ -8,6 +8,16 @@
 - 前提：只分析已存在的兼容实现，不为新应用启用此路径，优先迁移到 [03 服务端 Web 应用登录：授权码与 PKCE](03-web-code.md)、[04 单页应用直接换码](04-spa-pkce.md)、[05 移动端与桌面应用登录](05-native-pkce.md) 或 [47 设备码授权](47-device-code.md)。
 - 结果：历史路径返回令牌或协议错误，不提供浏览器交互。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、6 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.3)、[§5.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-5.2) | 该节仅描述历史密码授权及错误响应，不代表推荐继续使用 |
+| 2 | [RFC 9700 · OAuth 安全最佳实践](../standards/rfc-9700.md) [§2.4](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.4) | 当前安全最佳实践明确要求不得使用密码授权，旧实现仅供识别迁移范围 |
+| 5 | [KC · 认证流程](../../docs/guides/server-admin/partials/authentication/flows.adoc) | Direct Grant Flow 是 Keycloak 内部非浏览器认证流程，不能承载交互式操作页 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,14 +28,14 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     U->>C: 启动历史应用的旧登录功能
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ResourceOwnerPasswordCredentialsGrantType.process()<br/>历史 password 授权，仅用于迁移对照
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ResourceOwnerPasswordCredentialsGrantType.process()<br/>历史 password 授权，仅用于迁移对照<br/>〔RFC 6749 · RFC 9700 要求停用〕
     K->>K: TokenEndpoint.checkClient()<br/>认证客户端，后续按客户端与 Grant 策略检查
     alt 策略禁止
         K-->>C: 拒绝旧授权方式，应用应引导迁移
     else 兼容部署允许
-        K->>S: AuthenticationFlowResolver.resolveDirectGrantFlow()<br/>选择 Direct Grant 流程执行非浏览器认证
+        K->>S: AuthenticationFlowResolver.resolveDirectGrantFlow()<br/>选择 Direct Grant 流程执行非浏览器认证<br/>〔KC〕
         alt 需要交互页面、必需操作或验证失败
-            K-->>C: 返回失败，无法转为浏览器交互
+            K-->>C: 返回失败，无法转为浏览器交互<br/>〔RFC 6749〕
             C-->>U: 指向受支持的登录或账户恢复入口
         else 已有非交互条件满足
             K-->>C: 返回协议结果，不等于浏览器已有 SSO

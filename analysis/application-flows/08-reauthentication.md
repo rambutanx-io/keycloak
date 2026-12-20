@@ -8,6 +8,17 @@
 - 前提：应用保存待处理业务操作和预期主体，并明确允许的最大认证年龄。
 - 结果：得到本次可核实的认证时间或拒绝结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 5、6 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | `prompt=login` 主动要求认证；`max_age` 限制距实际认证的时间 |
+| 9 | [KC · 登录表单](../06-browser-flow.md) | 由本域选定的认证器完成验证，规范未指定必须用密码或这一条 POST 路径 |
+| 11、13 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 应用仍然接收新授权码并独立换码 |
+| 14、15 | [OIDC Core 1.0](../standards/oidc-core.md) [§2](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.2)、[§3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3.7) | 对照 `auth_time` 判断认证新鲜度，不能把签发时间 `iat` 当作认证时间 |
+
 ## 交互时序
 
 ```mermaid
@@ -22,20 +33,20 @@ sequenceDiagram
     B->>W: GET /billing（应用示例），请求敏感页面
     W->>W: 保存目标、当前用户和新授权事务
     W-->>B: 302 到授权端点，附 prompt=login 或 max_age
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交本次参数和原身份 Cookie
-    K->>S: OIDCLoginProtocol.requireReauthentication()<br/>判断会话年龄及是否强制重认证
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>提交本次参数和原身份 Cookie<br/>〔OIDC Core〕
+    K->>S: OIDCLoginProtocol.requireReauthentication()<br/>判断会话年龄及是否强制重认证<br/>〔OIDC Core〕
     alt 强制认证或超过最大年龄
         K-->>B: 要求符合当前流程的主动验证
         U->>B: 提供验证材料
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交新的验证结果
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交新的验证结果<br/>〔KC〕
     else 会话仍符合 max_age
         K->>K: 在满足其他条件时复用
     end
-    K-->>B: OIDCLoginProtocol.authenticated()<br/>通过后 302 返回本次授权结果
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>通过后 302 返回本次授权结果<br/>〔RFC 6749〕
     B->>W: GET /callback（应用示例），核对关联
-    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按本次事务换码
-    K-->>W: 返回 ID Token 等结果
-    W->>W: 核对主体与 auth_time，仍需检查原操作权限
+    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按本次事务换码<br/>〔RFC 6749〕
+    K-->>W: 返回 ID Token 等结果<br/>〔OIDC Core〕
+    W->>W: 核对主体与 auth_time，仍需检查原操作权限<br/>〔OIDC Core〕
 ```
 
 ## HTTP 请求与源码断点

@@ -8,6 +8,17 @@
 - 前提：调用方是最小权限的受信管理服务，已明确账号的权威来源和唯一标识，不能把管理凭据发给浏览器。
 - 结果：创建用户资源，后续激活与应用登录仍需分开确认。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、5、8 | [KC · 管理 API](../business-domains/25-administration.md) | 本图为 Admin REST 查人、建号和安排邮件，不是用户自助注册或动态客户端注册 |
+| 12、14、16、18 | [KC · 动作邮件](../../services/src/main/java/org/keycloak/services/resources/admin/UserResource.java#L1159) | 由 Keycloak 消费动作令牌并处理初始密码表单，不授予 HR 服务员工身份 |
+| 20 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | 员工从正常应用重新发起认证时，才进入本图的 OIDC 登录请求 |
+| 5 | 对照：[RFC 7643 · SCIM Schema](../standards/rfc-7643.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7643.html#section-4.1)；对照：[RFC 7644 · SCIM Protocol](../standards/rfc-7644.md) [§3.3](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.3) | 若改用 SCIM，用户字段与创建请求分别对应这两份 RFC；图中的管理接口不同于 `POST /realms/{realm}/scim/v2/Users` |
+
 ## 交互时序
 
 ```mermaid
@@ -19,30 +30,30 @@ sequenceDiagram
     participant M as 邮箱
     participant U as 用户
     participant B as 浏览器
-    G->>K: GET /admin/realms/{realm}/users<br/>UsersResource.getUsers()<br/>按约定的账号标识查询，使用管理服务身份
+    G->>K: GET /admin/realms/{realm}/users<br/>UsersResource.getUsers()<br/>按约定的账号标识查询，使用管理服务身份<br/>〔KC〕
     K->>S: 按本域和既有标识查找用户
     K-->>G: 返回允许访问的结果
     alt 已存在或并发创建冲突
         G->>G: 对账已有身份，不按同名直接接管或重复创建
     else 新账号
-        G->>K: POST /admin/realms/{realm}/users<br/>UsersResource.createUser()<br/>提交经批准的用户初始属性
+        G->>K: POST /admin/realms/{realm}/users<br/>UsersResource.createUser()<br/>提交经批准的用户初始属性<br/>〔KC〕
         K->>S: UsersResource.createUser()<br/>核对创建权限，建立用户资料和初始关联
         K-->>G: 201 和新资源位置，不是员工的登录凭据
-        G->>K: PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email<br/>UserResource.executeActionsEmail()<br/>提交初始化动作列表，本例要求 UPDATE_PASSWORD
+        G->>K: PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email<br/>UserResource.executeActionsEmail()<br/>提交初始化动作列表，本例要求 UPDATE_PASSWORD<br/>〔KC〕
         K->>M: UserResource.executeActionsEmail()<br/>根据当前用户和客户端生成带时限的动作链接
         M-->>U: 员工收到邮件
         U->>B: 访问受信的动作链接
-        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件中的 key，不是应用授权码
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件中的 key，不是应用授权码<br/>〔KC〕
         opt 新会话要求再次确认
             K-->>B: 200 展示待办动作清单
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>访问确认页提供的 actionUri
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>访问确认页提供的 actionUri<br/>〔KC〕
         end
         K-->>B: 引导至初始化表单
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>进入待办步骤
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>进入待办步骤<br/>〔KC〕
         K-->>B: 200 login-update-password.ftl
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>设置初始密码
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>设置初始密码<br/>〔KC〕
         K-->>B: 返回初始化结果，提示从业务应用重新登录
-        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>应用新建授权事务并打开登录入口
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>应用新建授权事务并打开登录入口<br/>〔OIDC Core〕
         K-->>B: 依据本次会话和客户端要求返回认证页或授权结果
     end
 ```

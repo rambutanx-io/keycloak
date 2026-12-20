@@ -8,6 +8,16 @@
 - 前提：V2 默认关闭，仅适用于获准的机密客户端，IdP 已配置相应令牌存储且用户有关联身份。
 - 结果：取得经过授权的上游访问材料，或明确拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、3、4 | [KC · 上游令牌 API](../../docs/guides/securing-apps/identity-brokering.adoc#L51) | 取回已有上游令牌是 Keycloak Broker API V2，不是 RFC 8693 的 `subject_token` 交换 |
+| 7 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6) | 仅在上游支持且本次需要刷新时，Keycloak 作为上游客户端向该提供商申请刷新 |
+| 10 | 对照：[RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 仅当上游返回 Bearer 访问令牌时，以该方式请求上游资源，不向它发送本域用户令牌 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,15 +29,15 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant I as 上游 IdP
     U->>W: 请求使用已关联的企业服务
-    W->>K: POST /realms/{realm}/broker/{provider_alias}/token<br/>IdentityBrokerService.retrieveTokenV2()<br/>V2：机密客户端认证与表单字段 token
-    K->>K: IdentityBrokerService.getTokenV2()<br/>核对客户端、令牌受众和获准的上游别名
-    K->>S: AbstractOAuth2IdentityProvider.retrieveToken()<br/>以 OAuth 上游为例，读取身份关联与授权数据
+    W->>K: POST /realms/{realm}/broker/{provider_alias}/token<br/>IdentityBrokerService.retrieveTokenV2()<br/>V2：机密客户端认证与表单字段 token<br/>〔KC〕
+    K->>K: IdentityBrokerService.getTokenV2()<br/>核对客户端、令牌受众和获准的上游别名<br/>〔KC〕
+    K->>S: AbstractOAuth2IdentityProvider.retrieveToken()<br/>以 OAuth 上游为例，读取身份关联与授权数据<br/>〔KC〕
     alt 无权限或无可用记录
         K-->>W: 拒绝或提示需重新授权
         W-->>U: 可引导用户按正规流程重新关联
     else 存在可用授权
         opt 上游令牌需刷新且配置允许
-            K->>I: POST {上游 token_endpoint}（上游配置）<br/>向提供商请求刷新，不是本域换码
+            K->>I: POST {上游 token_endpoint}（上游配置）<br/>向提供商请求刷新，不是本域换码<br/>〔RFC 6749〕
             I-->>K: 返回更新结果
         end
         K-->>W: 校验通过后交付允许使用的上游令牌

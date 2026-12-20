@@ -8,6 +8,18 @@
 - 前提：API 已配置可信 issuer、目标受众与授权策略，内省调用方具备相应权限。
 - 结果：有效令牌通过身份检查，业务 API 再作授权决定。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 应用以 Bearer 请求头携带访问令牌，具体订单 URL 由业务方定义 |
+| 2、3 | [RFC 7517 · JWK / JWKS](../standards/rfc-7517.md) [§5](https://www.rfc-editor.org/rfc/rfc7517.html#section-5) | 选择本地验证时可通过可信 `jwks_uri` 更新公钥集合，不是每次访问都必须联网 |
+| 4 | [RFC 7515 · JWS](../standards/rfc-7515.md) [§5.2](https://www.rfc-editor.org/rfc/rfc7515.html#section-5.2)；[RFC 7519 · JWT](../standards/rfc-7519.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1) | JWS 定义签名验证，JWT 定义注册声明；API 仍须按自身策略核对发行者和目标受众 |
+| 5、7 | [RFC 7662 · 令牌内省](../standards/rfc-7662.md) [§2.1](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.1)、[§2.2](https://www.rfc-editor.org/rfc/rfc7662.html#section-2.2) | 内省请求的是令牌活跃状态，不替代订单级授权 |
+| 9、10 | 应用规则 | 角色、租户和记录归属的最终决定由资源端执行 |
+
 ## 交互时序
 
 ```mermaid
@@ -17,24 +29,24 @@ sequenceDiagram
     participant A as 业务 API
     participant K as Keycloak
     participant DB as 业务数据
-    C->>A: GET /orders/{id}（业务 API 示例），携带访问令牌
+    C->>A: GET /orders/{id}（业务 API 示例），携带访问令牌<br/>〔RFC 6750〕
     alt 本地验证 JWT
         opt 本地尚无可用公钥，按可信发现配置更新
-            A->>K: GET /realms/{realm}/protocol/openid-connect/certs<br/>OIDCLoginProtocolService.certs()<br/>从 jwks_uri 读取公钥
-            K-->>A: 200 JWKS，按策略缓存
+            A->>K: GET /realms/{realm}/protocol/openid-connect/certs<br/>OIDCLoginProtocolService.certs()<br/>从 jwks_uri 读取公钥<br/>〔RFC 7517〕
+            K-->>A: 200 JWKS，按策略缓存<br/>〔RFC 7517〕
         end
-        A->>A: 用受信密钥校验签名、issuer、时效与 audience
+        A->>A: 用受信密钥校验签名、issuer、时效与 audience<br/>〔RFC 7515 · RFC 7519〕
     else 需要在线内省
-        A->>K: POST /realms/{realm}/protocol/openid-connect/token/introspect<br/>TokenIntrospectionEndpoint.introspect()<br/>服务端客户端认证并提交 token
+        A->>K: POST /realms/{realm}/protocol/openid-connect/token/introspect<br/>TokenIntrospectionEndpoint.introspect()<br/>服务端客户端认证并提交 token<br/>〔RFC 7662〕
         K->>K: TokenIntrospectionEndpoint.authorizeClient()<br/>核对调用方，委托内省提供商检查令牌
-        K-->>A: 返回 active 和允许公开的字段，或调用错误
+        K-->>A: 返回 active 和允许公开的字段，或调用错误<br/>〔RFC 7662〕
     end
     alt 无法确认有效的目标凭据
         A-->>C: 拒绝或按故障策略处理，不放行数据
     else 身份有效但无操作资格
-        A-->>C: 403，不返回受保护数据
+        A-->>C: 403，不返回受保护数据<br/>〔应用〕
     else 拥有读角色
-        A->>DB: 按可信租户和目标订单范围查询
+        A->>DB: 按可信租户和目标订单范围查询<br/>〔应用〕
         DB-->>A: 返回可见记录或无结果
         A-->>C: 返回允许的数据或资源不可见结果
     end

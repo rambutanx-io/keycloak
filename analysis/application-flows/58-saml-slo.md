@@ -8,6 +8,16 @@
 - 前提：SP 和 IdP 配置了注销地址、绑定、签名及会话关联，双方保留必要的 NameID 或 SessionIndex。
 - 结果：处理会话注销并返回 SAML LogoutResponse。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 5、6、12、15 | [SAML 2.0 Profiles](../standards/saml-profiles.md) [§4.4](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=32)；[SAML 2.0 Core](../standards/saml-2.md) [§3.7](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=59) | 区分注销发起方、其他参与方及 `LogoutRequest`、`LogoutResponse` 的方向 |
+| 5 | [SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.4](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=15) | GET 分支使用 HTTP Redirect Binding 传递请求 |
+| 6、10、12、15 | [SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.5](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=21) | POST 分支以表单运送注销消息，不是 ECP 的 SOAP 请求 |
+
 ## 交互时序
 
 ```mermaid
@@ -24,21 +34,21 @@ sequenceDiagram
     RP->>RP: 保存协议关联并构造 LogoutRequest
     RP-->>B: 按绑定生成跳转地址或自动提交表单
     alt Redirect Binding
-        B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>查询参数 SAMLRequest 携带 LogoutRequest
+        B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>查询参数 SAMLRequest 携带 LogoutRequest<br/>〔SAML Core · Profiles · Bindings〕
     else POST Binding
-        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中的 SAMLRequest 携带 LogoutRequest
+        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中的 SAMLRequest 携带 LogoutRequest<br/>〔SAML Core · Profiles · Bindings〕
     end
     K->>K: SamlService.BindingProtocol.handleSamlRequest()<br/>核对发送方、请求目标与适用签名策略
     K->>S: SamlService.BindingProtocol.logoutRequest()<br/>按身份和会话线索定位参与方
     opt 有其他需通知的服务，示意前通道
         K-->>B: SamlProtocol.frontchannelLogout()<br/>本例使用 POST Binding 转发注销请求
-        B->>R: POST {其他 SP 的 SLO 地址}（配置地址）<br/>表单携带 LogoutRequest
+        B->>R: POST {其他 SP 的 SLO 地址}（配置地址）<br/>表单携带 LogoutRequest<br/>〔SAML Bindings〕
         R-->>B: 清理本地关联并回复 LogoutResponse
-        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中 SAMLResponse 为 LogoutResponse
+        B->>K: POST /realms/{realm}/protocol/saml<br/>SamlService.postBinding()<br/>表单中 SAMLResponse 为 LogoutResponse<br/>〔SAML Core · Profiles · Bindings〕
     end
     K->>S: AuthenticationManager.browserLogout()<br/>继续处理参与注销的客户端与本域会话
     K-->>B: SamlProtocol.finishBrowserLogout()<br/>按发起 SP 的绑定构造 LogoutResponse
-    B->>RP: POST {发起 SP 的 SLO 地址}（POST 示例）<br/>交付最终 SAMLResponse
+    B->>RP: POST {发起 SP 的 SLO 地址}（POST 示例）<br/>交付最终 SAMLResponse<br/>〔SAML Core · Profiles · Bindings〕
     RP-->>B: 核对请求关联与状态后显示退出页
 ```
 

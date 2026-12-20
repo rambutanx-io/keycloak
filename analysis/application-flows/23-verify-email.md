@@ -8,6 +8,16 @@
 - 前提：用户有可用邮箱，已配置验证动作和 SMTP，AIA 本身只适用于 OIDC。
 - 结果：目标邮箱验证状态更新，后续流程按原会话决定。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、6、8、12、15 | [KC · 验证邮件](../../services/src/main/java/org/keycloak/authentication/requiredactions/VerifyEmail.java#L98) | 注册校验、重发、冷却与邮件动作链接是产品实现，邮件里的 `key` 不是授权码 |
+| 2 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 应用使用 OIDC 授权请求承载 Keycloak 自有的 `kc_action=VERIFY_EMAIL` |
+| 16 | 对照：[OIDC Core 1.0](../standards/oidc-core.md) [§5.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.1) | 若后续向应用输出 `email_verified`，该声明的语义有标准定义，如何发信和核验并无标准端点 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,28 +29,28 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant M as 邮箱
     alt 注册流程中自动触发
-        B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>注册提交后检查验证要求
+        B->>K: POST /realms/{realm}/login-actions/registration<br/>LoginActionsService.processRegister()<br/>注册提交后检查验证要求<br/>〔KC〕
     else 由应用主动请求
-        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=VERIFY_EMAIL
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=VERIFY_EMAIL<br/>〔OIDC Core · KC〕
     end
     K->>S: VerifyEmail.evaluateTriggers()<br/>检查邮箱与动作状态
     alt 已验证或无需执行
         K-->>B: 按当前会话继续或提示重新进入
     else 仍需验证
         K-->>B: 302 转入邮箱验证动作
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=VERIFY_EMAIL<br/>〔KC〕
         opt 需要用户主动发信
             K-->>B: 显示验证页与发送操作
-            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>按 AIA 页面操作发信或重发
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>按 AIA 页面操作发信或重发<br/>〔KC〕
         end
         K->>M: VerifyEmail.sendVerifyEmail()<br/>通过邮件提供商投递带时限的验证链接
         M-->>U: 收到邮件
         U->>B: 打开链接
-        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件链接中的 key
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件链接中的 key<br/>〔KC〕
         K->>K: VerifyEmailActionTokenHandler.handleToken()<br/>核对用途、用户与目标邮箱
         opt 新认证会话需确认
             K-->>B: 显示确认页
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页提供的新 actionUri
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>跟随确认页提供的新 actionUri<br/>〔KC〕
         end
         K->>S: 成功时更新验证状态并移除对应待办
         K-->>B: 恢复认证或显示结果，失效时提示重新申请

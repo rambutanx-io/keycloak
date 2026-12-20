@@ -8,6 +8,16 @@
 - 前提：客户端能处理成功和错误回调，静默探测不得在失败后自动无限重试。
 - 结果：返回授权结果或明确的交互需求。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、5、7 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)、[§3.1.2.6](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.6) | `prompt=none` 不允许展示交互页，需登录或其他交互时可返回 `login_required` 或 `interaction_required` |
+| 9、11 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.5](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.5)、[§3.1.3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | 静默成功仍要处理授权码，不是只查询 Cookie 的 Session Management |
+| 1、11 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 静默请求也使用本次事务独有的 verifier |
+
 ## 交互时序
 
 ```mermaid
@@ -17,20 +27,20 @@ sequenceDiagram
     participant B as 浏览器
     participant K as Keycloak
     participant S as 会话与用户存储
-    P->>P: 保存本次 state、nonce 与 verifier
+    P->>P: 保存本次 state、nonce 与 verifier<br/>〔RFC 7636〕
     P->>B: 发起不允许交互的导航
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>prompt=none，response_type=code
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>prompt=none，response_type=code<br/>〔OIDC Core〕
     K->>S: AuthenticationProcessor.authenticateOnly()<br/>检查 Cookie、会话与验证要求
     alt 无可复用的认证
-        K-->>B: OIDCLoginProtocol.sendError()<br/>302 错误回调，例 login_required
+        K-->>B: OIDCLoginProtocol.sendError()<br/>302 错误回调，例 login_required<br/>〔OIDC Core〕
         B->>P: 关联 state 后显示未登录或需要交互
     else 仍需同意或必需操作
-        K-->>B: OIDCLoginProtocol.sendError()<br/>302 错误回调，例 interaction_required
+        K-->>B: OIDCLoginProtocol.sendError()<br/>302 错误回调，例 interaction_required<br/>〔OIDC Core〕
         B->>P: 不在隐藏页面展示表单，给出明确的下一步
     else 可以无交互完成
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 跳转回调并返回 code
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 跳转回调并返回 code<br/>〔OIDC Core · RFC 6749〕
         B->>P: 交付当前事务的响应
-        P->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>携带 code 和原 code_verifier
+        P->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>携带 code 和原 code_verifier<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
         K-->>P: 返回令牌集
     end
 ```

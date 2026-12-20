@@ -8,6 +8,18 @@
 - 前提：客户端库、Realm 策略及目标 API 均支持 DPoP，本例在授权码流程上增加约束。
 - 结果：访问令牌绑定密钥，API 核对每次请求的证明。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [RFC 9449 · DPoP](../standards/rfc-9449.md) [§10](https://www.rfc-editor.org/rfc/rfc9449.html#section-10)；[RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.1) | 可选的 `dpop_jkt` 关联密钥；`code_challenge` 关联 PKCE 验证值，两者用途不同 |
+| 4、5 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2) | 授权响应仍然交付 `code` 和事务关联信息 |
+| 6 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3)；[RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 客户端以授权码和 verifier 换码 |
+| 6、8 | [RFC 9449 · DPoP](../standards/rfc-9449.md) [§5](https://www.rfc-editor.org/rfc/rfc9449.html#section-5)、[§6.1](https://www.rfc-editor.org/rfc/rfc9449.html#section-6.1) | 令牌端点接收本次证明，成功时令牌通过 `cnf.jkt` 关联公钥 |
+| 9、10、11 | [RFC 9449 · DPoP](../standards/rfc-9449.md) [§4.3](https://www.rfc-editor.org/rfc/rfc9449.html#section-4.3)、[§7.1](https://www.rfc-editor.org/rfc/rfc9449.html#section-7.1) | 资源请求使用 DPoP 认证方案和针对该次请求的证明，不是普通 Bearer 调用 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,15 +31,15 @@ sequenceDiagram
     participant A as 业务 API
     C->>C: 为本次客户端实例准备密钥和独立的 PKCE 事务
     C->>B: 发起常规授权，可带 dpop_jkt
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>以授权码方式完成登录，按需绑定 dpop_jkt
-    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回本次授权码
-    B->>C: GET /callback（应用示例），交付 code
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>客户端提交 code_verifier 和令牌端点的 DPoP 证明
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>以授权码方式完成登录，按需绑定 dpop_jkt<br/>〔RFC 9449 · RFC 7636 · RFC 6749〕
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回本次授权码<br/>〔RFC 6749〕
+    B->>C: GET /callback（应用示例），交付 code<br/>〔RFC 6749〕
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>客户端提交 code_verifier 和令牌端点的 DPoP 证明<br/>〔RFC 6749 · RFC 7636 · RFC 9449〕
     K->>K: DPoPUtil.handleDPoPHeader()<br/>验证证明，Grant 进一步核对密钥关联
-    K-->>C: 200 返回带 cnf.jkt 的 DPoP 访问令牌
-    C->>C: 为当前资源方法和目标地址创建新证明
-    C->>A: GET /orders（业务 API 示例）<br/>Authorization 使用 DPoP 方案，同时附资源请求证明
-    A->>A: 验证令牌、请求绑定、时效和重放策略
+    K-->>C: 200 返回带 cnf.jkt 的 DPoP 访问令牌<br/>〔RFC 9449〕
+    C->>C: 为当前资源方法和目标地址创建新证明<br/>〔RFC 9449〕
+    C->>A: GET /orders（业务 API 示例）<br/>Authorization 使用 DPoP 方案，同时附资源请求证明<br/>〔RFC 9449〕
+    A->>A: 验证令牌、请求绑定、时效和重放策略<br/>〔RFC 9449〕
     A-->>C: 返回授权数据或拒绝不满足约束的请求
 ```
 

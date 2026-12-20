@@ -8,6 +8,16 @@
 - 前提：只有受权管理后端可调用，已验证用户来源、SMTP 设置和可选客户端回跳地址。
 - 结果：用户实际完成指定操作，邮件请求本身不签发用户令牌。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、2、8、11、12 | [KC · 动作邮件](../../services/src/main/java/org/keycloak/services/resources/admin/UserResource.java#L1159) | 两种邮件请求都属于受权 Admin REST 操作，验证链接由 Keycloak 的 Action Token 处理器解释 |
+| 14、16 | [KC · 必需动作](../../docs/guides/server-admin/partials/managing-users/con-required-actions.adoc) | 由当前认证会话依次调度待办动作，邮件发送成功不表示用户已完成登录 |
+| 1、2 | 对照：[RFC 7644 · SCIM Protocol](../standards/rfc-7644.md) [§3.3](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.3) | SCIM 创建资源与调用 Keycloak 的邮件接口是不同操作 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,34 +30,34 @@ sequenceDiagram
     participant U as 用户
     participant B as 浏览器
     alt 发送初始化动作列表
-        G->>K: PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email<br/>UserResource.executeActionsEmail()<br/>提交所需动作 ID 列表
+        G->>K: PUT /admin/realms/{realm}/users/{user-id}/execute-actions-email<br/>UserResource.executeActionsEmail()<br/>提交所需动作 ID 列表<br/>〔KC〕
     else 只发送邮箱验证
-        G->>K: PUT /admin/realms/{realm}/users/{user-id}/send-verify-email<br/>UserResource.sendVerifyEmail()<br/>使用专用验证入口
+        G->>K: PUT /admin/realms/{realm}/users/{user-id}/send-verify-email<br/>UserResource.sendVerifyEmail()<br/>使用专用验证入口<br/>〔KC〕
     end
     K->>S: 检查管理权限、用户、动作和允许的回跳目标
     K->>M: 发送动作邮件
     K-->>G: 返回管理调用结果
     M-->>U: 用户收到一次业务邀请
     U->>B: 打开动作链接
-    B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按 key 类型选择令牌处理器
+    B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按 key 类型选择令牌处理器<br/>〔KC〕
     alt 令牌无效或动作不可执行
         K-->>B: 显示错误或过期提示
     else 可执行
         opt 需要确认此次操作
             K-->>B: 根据邮件用途展示确认页
             alt 初始化动作列表
-                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认执行，沿用页面给出的 actionUri
+                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认执行，沿用页面给出的 actionUri<br/>〔KC〕
             else 仅验证邮箱
-                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认邮件地址
+                B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>确认邮件地址<br/>〔KC〕
             end
         end
         loop 剩余待办动作
             opt 服务器要求浏览器跳转
                 K-->>B: 302 指向下一项动作
-                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>携带当前 execution
+                B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>携带当前 execution<br/>〔KC〕
             end
             K-->>B: AuthenticationManager.executeAction()<br/>展示当前动作页面
-            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前表单的 execution 与 session_code
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前表单的 execution 与 session_code<br/>〔KC〕
             K->>S: 保存成功的变更并推进状态
         end
         K-->>B: 完成页或允许的回跳地址

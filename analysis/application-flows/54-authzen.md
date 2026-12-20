@@ -8,6 +8,17 @@
 - 前提：实验特性 AUTHZEN 已开启，调用方有权执行评估，已配置资源、范围、策略和权限。
 - 结果：获得 `decision`，由调用方执行允许或拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、8 | [OpenID AuthZEN Authorization API 1.0](../standards/authzen.md) [§6.1](https://openid.net/specs/authorization-api-1_0.html#section-6.1)、[§6.2](https://openid.net/specs/authorization-api-1_0.html#section-6.2) | 单项评估提交主体、资源、动作和上下文，读取 `decision`，不是把 HTTP 200 当允许 |
+| 4、8 | [OpenID AuthZEN Authorization API 1.0](../standards/authzen.md) [§7.1](https://openid.net/specs/authorization-api-1_0.html#section-7.1)、[§7.2](https://openid.net/specs/authorization-api-1_0.html#section-7.2) | 批量评估要按每项返回值解释结果，不能把一项的允许推广到整批 |
+| 5、6 | [KC · 客户端策略](../../docs/guides/server-admin/managing-clients.adoc) | Keycloak 的调用者许可和策略求值属于实验性实现，协议不定义具体策略库 |
+| 9、12 | 应用规则 | 执行或拒绝订单写入是业务系统职责，决策服务不代为执行 |
+
 ## 交互时序
 
 ```mermaid
@@ -21,20 +32,20 @@ sequenceDiagram
     C->>A: POST /orders/{id}/approve（业务 API 示例）
     A->>A: 校验访问身份并从可信数据确定租户和目标资源
     alt 单项评估
-        A->>K: POST /realms/{realm}/authzen/access/v1/evaluation<br/>AuthZenResource.evaluate()<br/>发送 subject、resource、action、context
+        A->>K: POST /realms/{realm}/authzen/access/v1/evaluation<br/>AuthZenResource.evaluate()<br/>发送 subject、resource、action、context<br/>〔AuthZEN〕
     else 多项评估
-        A->>K: POST /realms/{realm}/authzen/access/v1/evaluations<br/>AuthZenResource.evaluations()<br/>提交多个请求，逐项处理 decision
+        A->>K: POST /realms/{realm}/authzen/access/v1/evaluations<br/>AuthZenResource.evaluations()<br/>提交多个请求，逐项处理 decision<br/>〔AuthZEN〕
     end
-    K->>K: AuthZenResource.authenticateClient()<br/>核验调用方，不将其与被评估主体混淆
-    K->>S: AuthZenResource.evaluateSingle()<br/>查资源、范围与策略，按上下文评估
+    K->>K: AuthZenResource.authenticateClient()<br/>核验调用方，不将其与被评估主体混淆<br/>〔KC〕
+    K->>S: AuthZenResource.evaluateSingle()<br/>查资源、范围与策略，按上下文评估<br/>〔KC〕
     S-->>K: 返回评估所需模型
-    K-->>A: 返回 decision 或调用错误
+    K-->>A: 返回 decision 或调用错误<br/>〔AuthZEN〕
     alt 具备可验证的允许结果
-        A->>DB: 在相同租户与资源边界内执行审批
+        A->>DB: 在相同租户与资源边界内执行审批<br/>〔应用〕
         DB-->>A: 返回操作结果
         A-->>C: 返回实际审批状态
     else 拒绝或无法取得有效决策
-        A-->>C: 拒绝或报告暂不可用，不执行写入
+        A-->>C: 拒绝或报告暂不可用，不执行写入<br/>〔应用〕
     end
 ```
 

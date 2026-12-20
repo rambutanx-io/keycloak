@@ -8,6 +8,16 @@
 - 前提：服务端允许对应的动态注册方式，并已明确应用类型、回调地址和认证方法。
 - 结果：得到客户端标识和获准返回的注册管理信息。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1 | [OIDC Discovery 1.0](../standards/oidc-discovery.md) [§3](https://openid.net/specs/openid-connect-discovery-1_0.html#rfc.section.3) | 发现元数据中的 `registration_endpoint` 指向客户端注册服务 |
+| 3、8 | [OIDC Dynamic Client Registration 1.0](../standards/oidc-registration.md) [§2](https://openid.net/specs/openid-connect-registration-1_0.html#rfc.section.2)、[§3](https://openid.net/specs/openid-connect-registration-1_0.html#rfc.section.3)；[RFC 7591 · 动态注册](../standards/rfc-7591.md) [§3](https://www.rfc-editor.org/rfc/rfc7591.html#section-3) | 提交 `redirect_uris` 等客户端元数据，成功时得到 `client_id`，不是个人账号 |
+| 9、10 | [RFC 7592 · 注册管理](../standards/rfc-7592.md) [§2.1](https://www.rfc-editor.org/rfc/rfc7592.html#section-2.1)；[OIDC Dynamic Client Registration 1.0](../standards/oidc-registration.md) [§4.2](https://openid.net/specs/openid-connect-registration-1_0.html#rfc.section.4.2) | 在获准时按 `registration_client_uri` 读取现有配置，不能把注册管理令牌当用户令牌 |
+
 ## 交互时序
 
 ```mermaid
@@ -16,19 +26,19 @@ sequenceDiagram
     participant C as 客户端
     participant K as Keycloak
     participant S as 会话与用户存储
-    C->>K: GET /realms/{realm}/.well-known/openid-configuration<br/>RealmsResource.getWellKnown()<br/>读取 registration_endpoint
+    C->>K: GET /realms/{realm}/.well-known/openid-configuration<br/>RealmsResource.getWellKnown()<br/>读取 registration_endpoint<br/>〔OIDC Discovery〕
     K-->>C: 返回本域注册端点
-    C->>K: POST /realms/{realm}/clients-registrations/openid-connect<br/>OIDCClientRegistrationProvider.createOIDC()<br/>提交注册元数据及所需凭据
+    C->>K: POST /realms/{realm}/clients-registrations/openid-connect<br/>OIDCClientRegistrationProvider.createOIDC()<br/>提交注册元数据及所需凭据<br/>〔OIDC DCR · RFC 7591〕
     K->>K: ClientRegistrationAuth.requireCreate()<br/>检查创建资格及客户端注册策略
     alt 不符合策略
         K-->>C: 返回注册错误，不进入用户登录
     else 允许注册
         K->>S: DescriptionConverter.toInternal()<br/>转换为本域表示，再按策略创建客户端
         S-->>K: 返回内部模型和 client_id
-        K-->>C: 201，返回获准的客户端元数据
+        K-->>C: 201，返回获准的客户端元数据<br/>〔OIDC DCR · RFC 7591〕
         opt 允许后续注册管理
-            C->>K: GET /realms/{realm}/clients-registrations/openid-connect/{clientId}<br/>OIDCClientRegistrationProvider.getOIDC()<br/>使用获准的注册管理凭据
-            K-->>C: 返回当前客户端登记信息
+            C->>K: GET /realms/{realm}/clients-registrations/openid-connect/{clientId}<br/>OIDCClientRegistrationProvider.getOIDC()<br/>使用获准的注册管理凭据<br/>〔RFC 7592 · OIDC DCR〕
+            K-->>C: 返回当前客户端登记信息<br/>〔RFC 7592 · OIDC DCR〕
         end
     end
 ```

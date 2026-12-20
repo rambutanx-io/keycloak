@@ -8,6 +8,17 @@
 - 前提：双方已交换可信元数据并登记实体 ID、ACS、允许的绑定和签名要求。
 - 结果：应用的 ACS 验证响应后建立自身会话。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、5、11 | [SAML 2.0 Profiles](../standards/saml-profiles.md) [§4.1](https://docs.oasis-open.org/security/saml/v2.0/saml-profiles-2.0-os.pdf#page=14)；[SAML 2.0 Core](../standards/saml-2.md) [§3.4](https://docs.oasis-open.org/security/saml/v2.0/saml-core-2.0-os.pdf#page=47) | SP 发起 Web Browser SSO，协议消息是 `AuthnRequest` 和带断言的 `Response` |
+| 5 | [SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.4](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=15) | 用户浏览器通过 HTTP Redirect 传递 `SAMLRequest` 与可能的 `RelayState` |
+| 9 | [KC · 登录表单](../06-browser-flow.md) | IdP 的本地身份验证表单不属于 SAML Binding |
+| 12、13 | [SAML 2.0 Bindings](../standards/saml-bindings.md) [§3.5](https://docs.oasis-open.org/security/saml/v2.0/saml-bindings-2.0-os.pdf#page=21) | 该示例以表单 POST 将 `SAMLResponse` 交给 SP 的 ACS，不能仅由请求绑定推断响应绑定 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,19 +31,19 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>B: 访问企业应用
     B->>RP: GET /reports（SP 示例），访问受保护页面
-    RP->>RP: 生成请求 ID，保存本次返回目标
+    RP->>RP: 生成请求 ID，保存本次返回目标<br/>〔SAML Profiles · SAML Core〕
     RP-->>B: 302 引导浏览器使用 Redirect Binding
-    B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>SAMLRequest=AuthnRequest，附 RelayState
+    B->>K: GET /realms/{realm}/protocol/saml<br/>SamlService.redirectBinding()<br/>SAMLRequest=AuthnRequest，附 RelayState<br/>〔SAML Core · Profiles · Bindings〕
     K->>K: SamlService.BindingProtocol.loginRequest()<br/>校验 SP、目标、绑定与允许的 ACS
     K->>S: SamlService.newBrowserAuthentication()<br/>进入本域 Browser Flow，检查现有 SSO
     opt 需要身份交互
         K-->>B: 200 登录页，本例采用本地密码验证
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前认证步骤，保留 SAML 上下文
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前认证步骤，保留 SAML 上下文<br/>〔KC〕
     end
     K->>S: AuthenticationProcessor.attachSession()<br/>挂接用户和客户端会话
-    K->>K: SamlProtocol.authenticated()<br/>构造断言并按策略签名或加密
-    K-->>B: SamlProtocol.buildAuthenticatedResponse()<br/>200 返回指向登记 ACS 的自动提交表单
-    B->>RP: POST {SP 的 ACS 地址}（配置地址）<br/>SAMLResponse 与 RelayState
+    K->>K: SamlProtocol.authenticated()<br/>构造断言并按策略签名或加密<br/>〔SAML Profiles · SAML Core〕
+    K-->>B: SamlProtocol.buildAuthenticatedResponse()<br/>200 返回指向登记 ACS 的自动提交表单<br/>〔SAML Bindings〕
+    B->>RP: POST {SP 的 ACS 地址}（配置地址）<br/>SAMLResponse 与 RelayState<br/>〔SAML Bindings〕
     alt 请求关联、签名或断言条件不通过
         RP-->>B: 不创建应用会话
     else 验证通过

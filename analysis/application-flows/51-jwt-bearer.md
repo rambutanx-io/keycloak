@@ -8,6 +8,17 @@
 - 前提：配置可信 issuer、验签密钥、允许的身份提供商与授权客户端，当前实现要求客户端认证。
 - 结果：本域按断言身份、客户端及范围签发新结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [RFC 7521 · OAuth 断言框架](../standards/rfc-7521.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7521.html#section-4.1)；[RFC 7523 · JWT Bearer](../standards/rfc-7523.md) [§2.1](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.1) | `assertion` 是此 JWT Bearer Grant 的授权依据 |
+| 4 | 对照：[RFC 7523 · JWT Bearer](../standards/rfc-7523.md) [§2.2](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.2) | 若同时选择 JWT 客户端认证，`client_assertion` 证明调用方；它不是本次授权断言 |
+| 6、7 | [RFC 7523 · JWT Bearer](../standards/rfc-7523.md) [§3](https://www.rfc-editor.org/rfc/rfc7523.html#section-3) | 检查签发者、受众、主体与有效期，信任哪个上游仍由授权服务器配置 |
+| 8 | [KC · 身份代理](../../docs/guides/server-admin/identity-brokering.adoc) | 本地用户映射和会话创建不由断言格式规定 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,14 +31,14 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>I: 完成上游要求的用户授权
     I-->>C: 提供面向本域的受信授权断言
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>JWT Bearer Grant 的 assertion 与独立的客户端认证
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>JWT Bearer Grant 的 assertion 与独立的客户端认证<br/>〔RFC 7521 · RFC 7523〕
     K->>K: TokenEndpoint.checkClient()<br/>核对客户端身份及适用的认证方法
     K->>S: 按 issuer 查受信提供商和客户端允许列表
-    K->>K: DefaultJWTAuthorizationGrantValidator.validateClient()<br/>核对允许的客户端，另验证签名、受众和时效
+    K->>K: DefaultJWTAuthorizationGrantValidator.validateClient()<br/>核对允许的客户端，另验证签名、受众和时效<br/>〔RFC 7523〕
     alt 断言不符合信任策略
-        K-->>C: 拒绝，不创建本域授权结果
+        K-->>C: 拒绝，不创建本域授权结果<br/>〔RFC 7523〕
     else 允许
-        K->>S: JWTAuthorizationGrantType.createSessionModel()<br/>根据用户与范围创建相应上下文
+        K->>S: JWTAuthorizationGrantType.createSessionModel()<br/>根据用户与范围创建相应上下文<br/>〔KC〕
         K-->>C: 返回本域签发的访问令牌
         C->>C: 仅用于令牌指定的目标
     end

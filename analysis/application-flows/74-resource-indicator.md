@@ -8,6 +8,18 @@
 - 前提：`RESOURCE_INDICATORS` 为实验特性，RAR 还需要匹配 `type` 的详情处理器，这两个扩展可以单独使用。
 - 结果：签发方按支持的参数和策略限制授权结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、12、15 | [RFC 8707 · 资源指示符](../standards/rfc-8707.md) [§2.1](https://www.rfc-editor.org/rfc/rfc8707.html#section-2.1)、[§2.2](https://www.rfc-editor.org/rfc/rfc8707.html#section-2.2) | `resource` 指定令牌目标；Keycloak 的资源指示符功能为实验性，不等于支持所有多资源组合 |
+| 3、12、13 | [RFC 9396 · RAR](../standards/rfc-9396.md) [§2](https://www.rfc-editor.org/rfc/rfc9396.html#section-2)、[§6.1](https://www.rfc-editor.org/rfc/rfc9396.html#section-6.1) | `authorization_details` 描述按类型解释的授权，换码时对比允许的细节，具体类型仍依赖处理器 |
+| 7、9 | [KC · 同意记录](../business-domains/13-consent.md) | 同意页是本域交互步骤，两个扩展均未要求采用这一表单 URL |
+| 10、11、12 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 扩展请求最终仍可按授权码路径返回并换取令牌 |
+| 12 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | verifier 关联授权码，不能代替 `resource` 或 `authorization_details` |
+
 ## 交互时序
 
 ```mermaid
@@ -20,21 +32,21 @@ sequenceDiagram
     participant A as 业务 API
     C->>C: 根据业务操作选择目标服务或结构化权限
     C->>B: 构造授权请求及本次事务
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>根据业务需要传递 resource 或 authorization_details
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>根据业务需要传递 resource 或 authorization_details<br/>〔RFC 8707 · RFC 9396〕
     K->>K: AuthorizationEndpointChecker.checkAuthorizationDetails()<br/>校验结构化申请，另检查目标资源
     K->>S: AuthorizationEndpoint.updateAuthenticationSession()<br/>保存受理的授权上下文
     K-->>B: 本例在登录后要求用户确认申请
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按生成的确认地址访问
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按生成的确认地址访问<br/>〔KC〕
     K-->>B: 展示客户端申请的访问能力
-    B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交用户的授权选择
-    K-->>B: OIDCLoginProtocol.authenticated()<br/>允许时返回授权码
-    B->>C: GET /callback（应用示例），核对事务
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>携带 code、verifier 与允许的资源或详情参数
-    K->>S: AuthorizationCodeGrantType.process()<br/>恢复并核对授权阶段的数据
+    B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交用户的授权选择<br/>〔KC〕
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>允许时返回授权码<br/>〔RFC 6749〕
+    B->>C: GET /callback（应用示例），核对事务<br/>〔RFC 6749〕
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>携带 code、verifier 与允许的资源或详情参数<br/>〔RFC 8707 · RFC 9396 · RFC 6749 · RFC 7636〕
+    K->>S: AuthorizationCodeGrantType.process()<br/>恢复并核对授权阶段的数据<br/>〔RFC 9396〕
     alt 目标或详情不匹配
         K-->>C: 返回相应的授权错误
     else 允许签发
-        K-->>C: ResourceIndicatorsPostProcessor.process()<br/>请求 resource 时限制目标受众，成功后返回令牌
+        K-->>C: ResourceIndicatorsPostProcessor.process()<br/>请求 resource 时限制目标受众，成功后返回令牌<br/>〔RFC 8707〕
         C->>A: GET /orders（业务 API 示例），由资源方检查令牌与权限
     end
 ```

@@ -8,6 +8,16 @@
 - 前提：资源服务器已登记资源、操作范围和策略，并具备访问 Protection API 的资格。
 - 结果：取得含允许权限的 RPT，或权限仍未授予。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、4 | [UMA 2.0 Federated Authorization](../standards/uma-federated.md) [§4.1](https://docs.kantarainitiative.org/uma/wg/rec-oauth-uma-federated-authz-2.0.html#rfc.section.4.1)、[§4.2](https://docs.kantarainitiative.org/uma/wg/rec-oauth-uma-federated-authz-2.0.html#rfc.section.4.2) | 资源服务器用 Protection API 权限申请票据，`ticket` 不直接授予访问权 |
+| 5、6、13、14 | [UMA 2.0 Grant](../standards/uma-grant.md) [§3.2](https://docs.kantarainitiative.org/uma/wg/rec-oauth-uma-grant-2.0.html#rfc.section.3.2)、[§3.3](https://docs.kantarainitiative.org/uma/wg/rec-oauth-uma-grant-2.0.html#rfc.section.3.3)、[§3.4](https://docs.kantarainitiative.org/uma/wg/rec-oauth-uma-grant-2.0.html#rfc.section.3.4) | 客户端收到挑战后以票据请求 RPT，再用获准的 RPT 访问资源 |
+| 9、11 | [KC · 共享权限管理](../../services/src/main/java/org/keycloak/services/resources/account/resources/ResourceService.java#L144) | 账户中心查看申请和修改共享权限的具体路径由 Keycloak 提供，不是 UMA 的票据端点 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,23 +29,23 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant Y as 资源所有者
     C->>RB: GET /documents/{id}（资源 API 示例）
-    RB->>K: POST /realms/{realm}/authz/protection/permission<br/>PermissionService.create()<br/>使用保护 API 凭据申请权限票据
+    RB->>K: POST /realms/{realm}/authz/protection/permission<br/>PermissionService.create()<br/>使用保护 API 凭据申请权限票据<br/>〔UMA Federated〕
     K->>S: PermissionService.create()<br/>核对资源和操作范围，生成票据
-    K-->>RB: 返回 ticket
-    RB-->>C: 返回 UMA 挑战和票据
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ PermissionGrantType.process()<br/>提交 UMA ticket 和请求方上下文
+    K-->>RB: 返回 ticket<br/>〔UMA Federated〕
+    RB-->>C: 返回 UMA 挑战和票据<br/>〔UMA Grant〕
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ PermissionGrantType.process()<br/>提交 UMA ticket 和请求方上下文<br/>〔UMA Grant〕
     K->>S: AuthorizationTokenService.authorize()<br/>评估资源、权限及关联策略
     alt 暂无授权
         K-->>C: 按策略拒绝或记录待批准请求
         opt 启用了资源所有者批准
-            Y->>K: GET /realms/{realm}/account/resources/{id}/permissions/requests<br/>ResourceService.getPermissionRequests()<br/>账户中心读取当前资源的申请
+            Y->>K: GET /realms/{realm}/account/resources/{id}/permissions/requests<br/>ResourceService.getPermissionRequests()<br/>账户中心读取当前资源的申请<br/>〔KC〕
             K-->>Y: 返回待处理请求
-            Y->>K: PUT /realms/{realm}/account/resources/{id}/permissions<br/>ResourceService.revoke()<br/>提交所有者决定后的权限列表
+            Y->>K: PUT /realms/{realm}/account/resources/{id}/permissions<br/>ResourceService.revoke()<br/>提交所有者决定后的权限列表<br/>〔KC〕
             K->>S: ResourceService.revoke()<br/>按新权限集合更新授权，客户端另行重试
         end
     else 获准
-        K-->>C: 返回 RPT
-        C->>RB: GET /documents/{id}（资源 API 示例），携带 RPT
+        K-->>C: 返回 RPT<br/>〔UMA Grant〕
+        C->>RB: GET /documents/{id}（资源 API 示例），携带 RPT<br/>〔UMA Grant〕
         RB->>RB: 验证令牌及资源和操作范围
         RB-->>C: 返回允许读取的文档
     end

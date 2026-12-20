@@ -8,6 +8,17 @@
 - 前提：A、B 位于同一 Realm 的信任范围，浏览器保留有效身份 Cookie，B 允许复用本次认证等级。
 - 结果：B 获得自己的授权码和应用会话。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 图号.步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1.6、1.16、1.17、1.18、2.5、2.7 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | B 发起自己的请求，收到自己的授权码并换码，不复用 A 的令牌 |
+| 1.6、1.18 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | B 使用独立的挑战值和 verifier，SSO 不会让两个应用共享 PKCE 事务 |
+| 1.7、1.9、1.12、1.14 | [KC · 会话实现](../11-session-models.md) | 是否复用已有身份、如何补充登录与同意由本域策略决定，这里没有调用会话状态 iframe |
+| 2.2、2.4、2.6 | [KC · 记住我](../../docs/guides/server-admin/partials/configuring-realms/remember-me.adoc) | “记住我”的 Cookie 与时限由 Keycloak 管理，不是 OIDC 的 `offline_access` |
+
 ## 交互时序
 
 ```mermaid
@@ -24,24 +35,24 @@ sequenceDiagram
     AS-->>B: 页面中提供应用 B 链接
     B->>BS: GET /reports（应用 B 示例），尚无 B 的会话
     BS-->>B: 302 到授权端点，使用 B 的 client_id、回调和新事务
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>携带身份 Cookie 和应用 B 的授权参数
-    K->>S: AuthenticationManager.authenticateIdentityCookie()<br/>验证本域身份，评估 B 的认证要求
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>携带身份 Cookie 和应用 B 的授权参数<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
+    K->>S: AuthenticationManager.authenticateIdentityCookie()<br/>验证本域身份，评估 B 的认证要求<br/>〔KC〕
     alt 身份失效或强度不足
         K-->>B: 要求登录或追加验证
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前认证步骤
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前认证步骤<br/>〔KC〕
     else 可直接复用
         K->>K: CookieAuthenticator.authenticate()<br/>复用用户会话，无需重新输入密码
     end
     opt B 还需要独立同意
         K-->>B: 302 转到同意步骤
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT<br/>〔KC〕
         K-->>B: 显示 B 请求的范围
-        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>允许应用 B 访问相应范围
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>允许应用 B 访问相应范围<br/>〔KC〕
     end
     K->>S: TokenManager.attachAuthenticationSession()<br/>建立或复用 B 的客户端会话
-    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回 B 的授权码
-    B->>BS: GET /callback（应用 B 示例），提交结果
-    BS->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用 B 的客户端认证和 verifier 换码
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 返回 B 的授权码<br/>〔OIDC Core · RFC 6749〕
+    B->>BS: GET /callback（应用 B 示例），提交结果<br/>〔OIDC Core · RFC 6749〕
+    BS->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>使用 B 的客户端认证和 verifier 换码<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
     K-->>BS: 为 B 签发令牌
     BS-->>B: 建立 B 的本地会话
 ```
@@ -59,14 +70,14 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 用户会话
     U->>B: 在登录表单选择记住我
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>包含 rememberMe 的表单
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>包含 rememberMe 的表单<br/>〔KC〕
     K->>S: AuthenticationProcessor.attachSession()<br/>认证成功后记录本次 Remember Me 选择
-    K-->>B: AuthenticationManager.createLoginCookie()<br/>按配置写入身份 Cookie，另保存用户名提示
+    K-->>B: AuthenticationManager.createLoginCookie()<br/>按配置写入身份 Cookie，另保存用户名提示<br/>〔KC〕
     Note over U,S: 用户关闭浏览器，之后重新进入另一个应用
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>新请求携带浏览器保留的 Cookie
-    K->>S: AuthenticationManager.isSessionValid()<br/>检查空闲和最长时限，另核对本次认证要求
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>新请求携带浏览器保留的 Cookie<br/>〔OIDC Core · RFC 6749〕
+    K->>S: AuthenticationManager.isSessionValid()<br/>检查空闲和最长时限，另核对本次认证要求<br/>〔KC〕
     alt 身份有效且无需额外交互
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>复用身份，满足条件后 302 回新应用
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>复用身份，满足条件后 302 回新应用<br/>〔OIDC Core · RFC 6749〕
     else 已过期、身份 Cookie 不可用或必须重新验证
         K-->>B: UsernamePasswordForm.authenticate()<br/>转入表单认证，可按配置预填用户名
         U->>B: 仍须完成本次身份验证

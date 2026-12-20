@@ -8,6 +8,16 @@
 - 前提：使用 OIDC AIA，目标动作已启用，字段允许用户编辑，更换邮箱需要满足相应功能及邮件配置。
 - 结果：按 User Profile 与邮箱确认策略完成变更。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 4 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | `UPDATE_PROFILE` 与 `UPDATE_EMAIL` 是 OIDC 授权请求上携带的两种产品动作 |
+| 7、9、10、18、19 | [KC · 更换邮箱](../../docs/guides/server-admin/partials/configuring-realms/update-email-workflow.adoc) | 资料写入和验证新邮箱采用本域的字段权限、表单与一次性邮件链接 |
+| 21 | 对照：[OIDC Core 1.0](../standards/oidc-core.md) [§5.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.1) | `email`、`email_verified` 等是标准声明，不代表 OIDC 规定了修改这些资料的 API |
+
 ## 交互时序
 
 ```mermaid
@@ -22,15 +32,15 @@ sequenceDiagram
     U->>B: 选择编辑资料或更换邮箱
     B->>W: GET /settings/profile（应用示例）
     W-->>B: 发起与操作对应的 OIDC AIA
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PROFILE 或 UPDATE_EMAIL
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=UPDATE_PROFILE 或 UPDATE_EMAIL<br/>〔OIDC Core · KC〕
     K->>S: 核对当前用户、认证年龄及字段权限
     K-->>B: 302 至本次动作入口
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取资料或邮箱表单
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取资料或邮箱表单<br/>〔KC〕
     K-->>B: 返回允许编辑的字段
     alt 修改资料
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_PROFILE
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_PROFILE<br/>〔KC〕
     else 单独修改邮箱
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_EMAIL
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>execution=UPDATE_EMAIL<br/>〔KC〕
     end
     K->>K: 校验字段、格式与唯一性
     alt 普通资料或无须额外确认
@@ -41,8 +51,8 @@ sequenceDiagram
         K-->>B: 显示待确认提示
         M-->>U: 收到邮件
         U->>B: 打开邮件
-        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按邮件中的 key 恢复变更
-        K->>S: UpdateEmailActionTokenHandler.handleToken()<br/>校验当前账号和新旧邮箱，再应用变更
+        B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>按邮件中的 key 恢复变更<br/>〔KC〕
+        K->>S: UpdateEmailActionTokenHandler.handleToken()<br/>校验当前账号和新旧邮箱，再应用变更<br/>〔KC〕
     end
     K-->>B: 继续原授权流程或返回信息页
     B->>W: 若收到回调，GET /callback（应用示例）<br/>核对后重新读取资料

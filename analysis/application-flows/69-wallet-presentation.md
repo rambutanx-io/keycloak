@@ -8,6 +8,17 @@
 - 前提：实验性 OID4VP，配置可信签发方、请求的数据项、客户端标识和本地用户映射。
 - 结果：验证方接受钱包出示结果，再继续本域登录。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、16、17 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1) | 业务应用与本域之间仍是 OIDC 登录，钱包结果不是应用回调里的授权码 |
+| 2、4、13、15 | [KC · 钱包登录衔接](../../services/src/main/java/org/keycloak/broker/oid4vp/OID4VPIdentityProviderEndpoint.java#L254) | 代理入口、轮询状态和 `complete-auth` 用于接回原浏览器事务，不是通用钱包端点 |
+| 7、8 | [OpenID4VP 1.0](../standards/oid4vp.md) [§5](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-5)、[§6](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-6) | 钱包读取请求对象和 DCQL 查询，决定要出示哪些凭证与声明 |
+| 10、11 | [OpenID4VP 1.0](../standards/oid4vp.md) [§8.2](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-8.2)、[§8.3.1](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-8.3.1)、[§8.6](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html#section-8.6) | 验证方处理 `direct_post` 或 `direct_post.jwt` 并校验出示结果，当前实现为实验性 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,25 +30,25 @@ sequenceDiagram
     participant K as Keycloak
     participant L as 钱包
     W-->>B: 应用发起登录，选择钱包提供商
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>通过 kc_idp_hint 选择钱包提供商
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>通过 kc_idp_hint 选择钱包提供商<br/>〔OIDC Core · KC〕
     K-->>B: 303 转入所选提供商的代理入口
-    B->>K: GET /realms/{realm}/broker/{provider_alias}/login<br/>IdentityBrokerService.performLogin()<br/>关联本次浏览器认证会话
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/login<br/>IdentityBrokerService.performLogin()<br/>关联本次浏览器认证会话<br/>〔KC〕
     K-->>B: OID4VPIdentityProvider.performLogin()<br/>展示同设备链接或跨设备二维码
     U->>L: 选择钱包并发起出示
-    L->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/request-object/{state}<br/>OID4VPIdentityProviderEndpoint.requestObject()<br/>按钱包收到的 request_uri 获取请求对象
-    K-->>L: 返回本次请求对象，包含查询和响应要求
+    L->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/request-object/{state}<br/>OID4VPIdentityProviderEndpoint.requestObject()<br/>按钱包收到的 request_uri 获取请求对象<br/>〔OID4VP〕
+    K-->>L: 返回本次请求对象，包含查询和响应要求<br/>〔OID4VP〕
     L-->>U: 展示需要披露的信息并征求确认
     alt 用户同意
-        L->>K: POST /realms/{realm}/broker/{provider_alias}/endpoint<br/>OID4VPIdentityProviderEndpoint.directPost()<br/>提交 direct_post 或 direct_post.jwt 响应
-        K->>K: OID4VPIdentityProviderEndpoint.verifyPresentations()<br/>校验后暂存结果，钱包不直接完成浏览器登录
+        L->>K: POST /realms/{realm}/broker/{provider_alias}/endpoint<br/>OID4VPIdentityProviderEndpoint.directPost()<br/>提交 direct_post 或 direct_post.jwt 响应<br/>〔OID4VP〕
+        K->>K: OID4VPIdentityProviderEndpoint.verifyPresentations()<br/>校验后暂存结果，钱包不直接完成浏览器登录<br/>〔OID4VP〕
         K-->>L: 同设备时返回继续地址，跨设备时由原页面轮询
         opt 跨设备模式
-            B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/status<br/>OID4VPIdentityProviderEndpoint.status()<br/>原浏览器带 state 检查进度
+            B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/status<br/>OID4VPIdentityProviderEndpoint.status()<br/>原浏览器带 state 检查进度<br/>〔KC〕
             K-->>B: 返回 pending、complete 及适用的后续地址
         end
-        B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/complete-auth<br/>OID4VPIdentityProviderEndpoint.completeAuth()<br/>原浏览器按返回地址携带 state 和 response_code
-        K-->>B: IdentityBrokerService.authenticated()<br/>完成账号关联及后续验证后 302 回应用
-        B->>W: GET /callback（应用示例），交付本域登录结果
+        B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint/complete-auth<br/>OID4VPIdentityProviderEndpoint.completeAuth()<br/>原浏览器按返回地址携带 state 和 response_code<br/>〔KC〕
+        K-->>B: IdentityBrokerService.authenticated()<br/>完成账号关联及后续验证后 302 回应用<br/>〔OIDC Core〕
+        B->>W: GET /callback（应用示例），交付本域登录结果<br/>〔OIDC Core〕
     else 用户拒绝或请求到期
         K-->>B: 结束或提示重试，不产生成功身份结果
     end

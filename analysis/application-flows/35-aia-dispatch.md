@@ -8,6 +8,16 @@
 - 前提：仅 OIDC，必须检查目标动作是否启用并支持应用主动发起，普通强制动作另看 [26 登录中的强制操作、条款与资料校验](26-required-actions.md)。
 - 结果：按独立的协议结果与动作状态作决定。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | OIDC 提供授权请求外层，`kc_action` 和冒号后的动作参数均为 Keycloak 扩展 |
+| 7、11、12、14 | [KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | `required-action` 表单与 `kc_action_status` 是产品协议；不能把 OIDC 认证成功当作已完成动作 |
+| 15 | 应用规则 | 应用应把授权事务结果与目标动作的实际结果分开核实 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,25 +30,25 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 点击账户安全操作
     AP->>B: 构造新的授权请求和动作参数
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action={动作名} 或 {动作名}:{参数}
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action={动作名} 或 {动作名}:{参数}<br/>〔OIDC Core · KC〕
     K->>S: AuthorizationEndpoint.performActionOnParameters()<br/>拆分动作与参数，保存在认证会话的客户端 Note
     K->>K: AuthenticationManager.nextRequiredAction()<br/>确定适用动作
     opt 有待处理动作
         K-->>B: 302 转到动作页
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取提供商
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按 execution 选取提供商<br/>〔KC〕
     end
     alt 禁用、不支持或动作无法解析
         K-->>B: 按动作和强制策略返回错误状态或终止
     else 允许调用
         K-->>B: AuthenticationManager.executeAction()<br/>调用提供商的 requiredActionChallenge
         U->>B: 完成或取消
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作或取消
-        K->>S: AuthenticationManager.setKcActionStatus()<br/>记录动作结果并继续未完成的强制步骤
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交当前动作或取消<br/>〔KC〕
+        K->>S: AuthenticationManager.setKcActionStatus()<br/>记录动作结果并继续未完成的强制步骤<br/>〔KC〕
         K-->>B: 回到已校验的回调或显示专用结果页
     end
     opt 应用收到了回调
-        B->>AP: GET /callback（应用示例）<br/>检查 state、错误和 kc_action_status
-        AP->>AP: 检查事务和协议错误，再核验动作的实际结果
+        B->>AP: GET /callback（应用示例）<br/>检查 state、错误和 kc_action_status<br/>〔KC〕
+        AP->>AP: 检查事务和协议错误，再核验动作的实际结果<br/>〔应用〕
     end
 ```
 

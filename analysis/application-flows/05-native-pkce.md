@@ -8,6 +8,17 @@
 - 前提：应用已登记系统支持的回调地址，使用外部用户代理和适用的原生 OIDC 库。
 - 结果：原生应用收到属于本次事务的令牌。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、4、9、10 | [RFC 8252 · 原生应用最佳实践](../standards/rfc-8252.md) [§4.1](https://www.rfc-editor.org/rfc/rfc8252.html#section-4.1)、[§6](https://www.rfc-editor.org/rfc/rfc8252.html#section-6)、[§7](https://www.rfc-editor.org/rfc/rfc8252.html#section-7) | 原生应用交给外部浏览器授权，再用适合平台的回调 URI 接管响应 |
+| 4、12 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1)；[RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 应用进程保留 verifier，回调拿到授权码后才用它换码 |
+| 7 | [KC · 登录表单](../06-browser-flow.md) | 认证页面属于 Keycloak，不是应用内的密码收集界面 |
+| 11、14 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.7](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.7)、[§3.1.3.7](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3.7) | 验证授权响应与身份令牌是不同步骤，操作系统唤起应用不等于已验证身份 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,20 +30,20 @@ sequenceDiagram
     participant K as Keycloak
     U->>N: 点击使用企业账号登录
     N->>N: 记录事务、回调和 PKCE verifier
-    N->>B: 使用系统浏览器打开授权端点
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>challenge、state、nonce 和系统回调地址
+    N->>B: 使用系统浏览器打开授权端点<br/>〔RFC 8252〕
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>challenge、state、nonce 和系统回调地址<br/>〔RFC 8252 · RFC 6749 · RFC 7636〕
     K-->>B: 200 展示登录页面，本图以表单登录为例
     U->>B: 完成所需认证
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交本次交互结果
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交本次交互结果<br/>〔KC〕
     alt 用户取消或回调未交给应用
         N->>N: 结束待处理事务，不使用不相关的回调
     else 收到登记的回调
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 到已登记的应用链接或回环地址
-        B->>N: 操作系统分发应用链接或交给本地回调监听器
-        N->>N: 核对 state、issuer 与原事务
-        N->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>code、client_id 与 code_verifier
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 到已登记的应用链接或回环地址<br/>〔RFC 8252〕
+        B->>N: 操作系统分发应用链接或交给本地回调监听器<br/>〔RFC 8252〕
+        N->>N: 核对 state、issuer 与原事务<br/>〔OIDC Core〕
+        N->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>code、client_id 与 code_verifier<br/>〔RFC 6749 · RFC 7636〕
         K-->>N: 返回令牌或换码错误
-        N->>N: 验证结果后按平台安全策略保存必要状态
+        N->>N: 验证结果后按平台安全策略保存必要状态<br/>〔OIDC Core〕
     end
 ```
 

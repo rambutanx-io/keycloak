@@ -8,6 +8,15 @@
 - 前提：上游结果已经验证，但尚未找到该提供商下的本地身份链接。
 - 结果：创建或验证一条外部身份关联。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、2 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.5](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.5)、[§5.7](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.7) | 上游授权响应和经过验证的主体标识是输入，同名或同邮箱不能证明账号相同 |
+| 5、8、12、15、16、19 | [KC · 首次代理登录](../../docs/guides/server-admin/partials/identity-brokering/first-login-flow.adoc) | 审阅资料、建号、已有账号重新验证和写入身份链接都是首次代理登录策略 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,36 +27,36 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant M as 邮箱
-    B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint<br/>AbstractOAuth2IdentityProvider.Endpoint.authResponse()<br/>以上游 OIDC code 回调为例
-    K->>S: IdentityBrokerService.authenticated()<br/>按提供商别名和外部主体查询关联
+    B->>K: GET /realms/{realm}/broker/{provider_alias}/endpoint<br/>AbstractOAuth2IdentityProvider.Endpoint.authResponse()<br/>以上游 OIDC code 回调为例<br/>〔OIDC Core〕
+    K->>S: IdentityBrokerService.authenticated()<br/>按提供商别名和外部主体查询关联<br/>〔OIDC Core〕
     S-->>K: 未找到已绑定用户
     K-->>B: 302 转入 First Broker Login
-    B->>K: GET /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginGet()<br/>进入首次登录流程
+    B->>K: GET /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginGet()<br/>进入首次登录流程<br/>〔KC〕
     opt 配置要求审阅资料
         K-->>B: 展示资料审阅页面
         U->>B: 补齐必填字段
-        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交审阅后的资料
+        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交审阅后的资料<br/>〔KC〕
     end
     K->>S: IdpCreateUserIfUniqueAuthenticator.checkExistingUser()<br/>查本域用户名或邮箱冲突
     alt 无冲突且允许创建
         K->>S: IdpCreateUserIfUniqueAuthenticator.authenticateImpl()<br/>创建本地用户，稍后由代理收尾写入链接
     else 已有候选账号
         K-->>B: 要求确认关联并证明已有账号身份
-        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>先确认关联意图
+        B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>先确认关联意图<br/>〔KC〕
         opt 流程使用邮件确认
             K->>M: IdpEmailVerificationAuthenticator.authenticateImpl()<br/>发送验证链接
             M-->>U: 用户收到邮件
         end
         alt 使用邮件证明
-            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件中的 key
+            B->>K: GET /realms/{realm}/login-actions/action-token<br/>LoginActionsService.executeActionToken()<br/>使用邮件中的 key<br/>〔KC〕
         else 使用当前首登表单再次认证
-            B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交当前验证步骤
+            B->>K: POST /realms/{realm}/login-actions/first-broker-login<br/>LoginActionsService.firstBrokerLoginPost()<br/>提交当前验证步骤<br/>〔KC〕
         end
         K->>S: 核实既有身份，失败则终止
     end
     opt 首次登录步骤验证通过
         K-->>B: 302 回到代理服务
-        B->>K: GET /realms/{realm}/broker/after-first-broker-login<br/>IdentityBrokerService.afterFirstBrokerLogin()<br/>完成本地身份关联，判断是否需要后置验证
+        B->>K: GET /realms/{realm}/broker/after-first-broker-login<br/>IdentityBrokerService.afterFirstBrokerLogin()<br/>完成本地身份关联，判断是否需要后置验证<br/>〔KC〕
         K-->>B: 继续原应用的认证事务
     end
 ```

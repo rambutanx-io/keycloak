@@ -8,6 +8,16 @@
 - 前提：OID4VCI 预览特性及 AIA 已启用，用户具备可签发凭证，配置按 [邀约指南](../../docs/guides/server-admin/partials/oid4vci/credential-offer-aia.adoc) 编码。
 - 结果：向用户展示凭证邀约，钱包领取是独立结果。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 业务门户使用 OIDC 请求触发自定义 `verifiable_credential_offer` 动作 |
+| 5、8、13、15 | [KC · 凭证邀约动作](../../docs/guides/server-admin/partials/oid4vci/credential-offer-aia.adoc) | 展示二维码与门户确认属于 Keycloak；门户动作成功不等于钱包已经取得凭证 |
+| 9、10、11 | [OpenID4VCI 1.0](../standards/oid4vci.md) [§4.1](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#section-4.1)、[§4.1.3](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html#section-4.1.3) | 钱包收到邀约引用后按 `credential_offer_uri` 获取 Credential Offer，后续领取另有单独流程 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,23 +30,23 @@ sequenceDiagram
     participant L as 钱包
     U->>AP: 点击领取员工证
     AP->>B: 带凭证邀约动作和配置进入 OIDC 授权
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=verifiable_credential_offer:{配置}
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=verifiable_credential_offer:{配置}<br/>〔OIDC Core · KC〕
     K-->>B: 身份验证完成后 302 转入邀约动作
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按服务端给出的 execution 继续
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>按服务端给出的 execution 继续<br/>〔KC〕
     K->>K: VerifiableCredentialOfferAction.requiredActionChallenge()<br/>核对凭证配置与用户资格
     alt 不具备资格
         K-->>B: 显示错误或回调操作失败
     else 可生成邀约
-        K-->>B: VerifiableCredentialOfferAction.createCredentialsOffer()<br/>生成邀约，向浏览器展示二维码或链接
+        K-->>B: VerifiableCredentialOfferAction.createCredentialsOffer()<br/>生成邀约，向浏览器展示二维码或链接<br/>〔KC〕
         par 钱包侧
-            U->>L: 打开本机链接或在另一台设备扫码
-            L->>K: GET /realms/{realm}/protocol/oid4vc/credential-offer/{nonce}<br/>OID4VCIssuerEndpoint.getCredentialOffer()<br/>使用邀约中的 nonce 读取 Credential Offer
-            K-->>L: 返回邀约及可用授权方式
+            U->>L: 打开本机链接或在另一台设备扫码<br/>〔OID4VCI〕
+            L->>K: GET /realms/{realm}/protocol/oid4vc/credential-offer/{nonce}<br/>OID4VCIssuerEndpoint.getCredentialOffer()<br/>使用邀约中的 nonce 读取 Credential Offer<br/>〔OID4VCI〕
+            K-->>L: 返回邀约及可用授权方式<br/>〔OID4VCI〕
         and 门户侧
             U->>B: 确认已查看或取消
-            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交邀约页面操作，取消与成功分别处理
+            B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交邀约页面操作，取消与成功分别处理<br/>〔KC〕
             K-->>B: OIDCLoginProtocol.authenticated()<br/>继续 OIDC 回调，返回动作状态
-            B->>AP: GET /callback（门户示例）<br/>只确认邀约交互结果，不能代替钱包侧签发结果
+            B->>AP: GET /callback（门户示例）<br/>只确认邀约交互结果，不能代替钱包侧签发结果<br/>〔KC〕
         end
     end
 ```

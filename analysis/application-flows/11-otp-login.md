@@ -8,6 +8,16 @@
 - 前提：Browser Flow 选用 OTP 表单或条件子流程，用户已登记 OTP 或允许后续登记。
 - 结果：当前认证执行项通过，或继续挑战。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、4、8、14 | [KC · OTP 策略](../../docs/guides/server-admin/partials/authentication/otp-policies.adoc) | 第一因素、OTP 和登记页的顺序由 Browser Flow 决定，动态口令规范不定义这些 HTTP 路由 |
+| 5、9 | [RFC 6238 · TOTP](../standards/rfc-6238.md) [§4](https://www.rfc-editor.org/rfc/rfc6238.html#section-4)、[§5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) | 时间型凭据根据时间步生成并校验，是否允许时间偏差取决于策略 |
+| 5、9 | [RFC 4226 · HOTP](../standards/rfc-4226.md) [§5](https://www.rfc-editor.org/rfc/rfc4226.html#section-5)、[§7.2](https://www.rfc-editor.org/rfc/rfc4226.html#section-7.2) | 计数器型凭据采用 HOTP，和 TOTP 是两种可选分支，不是串联的两次验证 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,16 +28,16 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant F as 认证器
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交第一因素
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交第一因素<br/>〔KC〕
     K->>S: 记录用户、执行状态并查询 OTP 凭据
     K->>K: DefaultAuthenticationFlow.processFlow()<br/>评估条件子流程与当前必需步骤
     alt 需要验证已有 OTP
-        K-->>B: OTPFormAuthenticator.authenticate()<br/>返回 login-otp.ftl 与新的表单 action
-        U->>F: 获取当前口令
+        K-->>B: OTPFormAuthenticator.authenticate()<br/>返回 login-otp.ftl 与新的表单 action<br/>〔KC〕
+        U->>F: 获取当前口令<br/>〔RFC 6238 或 RFC 4226〕
         F-->>U: 显示动态码
         U->>B: 输入动态码并选择对应凭据
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用 OTP 执行项对应的 session_code 和 execution
-        K->>S: OTPCredentialProvider.isValid()<br/>按凭据类型和策略验证动态码
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用 OTP 执行项对应的 session_code 和 execution<br/>〔KC〕
+        K->>S: OTPCredentialProvider.isValid()<br/>按凭据类型和策略验证动态码<br/>〔RFC 6238 或 RFC 4226〕
         alt 口令被接受
             K->>S: 记录该执行项成功并继续剩余流程
             K-->>B: 下一页或授权响应
@@ -36,7 +46,7 @@ sequenceDiagram
         end
     else 未配置且该流程要求登记
         K-->>B: 进入登记分支时返回 302
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP<br/>〔KC〕
         K-->>B: 显示登记页面，后续见第 29 篇
     end
 ```

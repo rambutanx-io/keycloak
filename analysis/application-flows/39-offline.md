@@ -8,6 +8,19 @@
 - 前提：用户具备离线访问角色，客户端有效范围允许该能力，有可信后端保存离线令牌。
 - 结果：形成独立离线会话及受约束的刷新能力。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、8、9、12 | [OIDC Core 1.0](../standards/oidc-core.md) [§11](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.11)、[§3.1.3](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.3) | `offline_access` 表达离线委托，需符合请求条件与用户同意要求 |
+| 5、7、9、13、17 | [KC · 离线会话](../../docs/guides/server-admin/partials/managing-sessions/offline.adoc) | 登录和同意页面，以及单独存储的离线会话和期限，都是 Keycloak 的实现选择 |
+| 10、11、12 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2)、[§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 首次取得离线资格仍经过授权码回调和换码 |
+| 3、12 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 这里 PKCE 用于首次换码，后续刷新不重新提交该次 verifier |
+| 16、18、20 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6)；[OIDC Core 1.0](../standards/oidc-core.md) [§12](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.12) | 后台仍用 `refresh_token` 授权类型，不存在单独的 `offline_token` Grant |
+| 19 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 本例仅将刷新获得的 Bearer 访问令牌交给报表 API |
+
 ## 交互时序
 
 ```mermaid
@@ -21,31 +34,31 @@ sequenceDiagram
     participant A as 业务 API
     U->>B: 同意后台生成定期报表
     W-->>B: 跳转授权请求，申请 openid 与 offline_access
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>scope=openid offline_access
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>scope=openid offline_access<br/>〔OIDC Core · RFC 7636〕
     opt 需要交互登录
         K-->>B: 200 登录页
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>按页面提交
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>按页面提交<br/>〔KC〕
     end
     opt 需要确认离线授权
         K-->>B: 引导用户进入同意页
-        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
-        K-->>B: 显示 offline_access 相关同意信息
-        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>确认所需授权
+        B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT<br/>〔KC〕
+        K-->>B: 显示 offline_access 相关同意信息<br/>〔OIDC Core〕
+        B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>确认所需授权<br/>〔OIDC Core · KC〕
     end
-    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 传递授权码
-    B->>W: GET /callback（应用示例），交付授权结果
-    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>用 code 和 verifier 兑换
-    K->>S: UserSessionManager.createOrUpdateOfflineSession()<br/>建立或更新离线会话
+    K-->>B: OIDCLoginProtocol.authenticated()<br/>302 传递授权码<br/>〔RFC 6749〕
+    B->>W: GET /callback（应用示例），交付授权结果<br/>〔RFC 6749〕
+    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>用 code 和 verifier 兑换<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
+    K->>S: UserSessionManager.createOrUpdateOfflineSession()<br/>建立或更新离线会话<br/>〔KC〕
     K-->>W: 返回获准的离线刷新凭据
     W->>W: 只在受控服务端保存
     Note over W,K: 用户已离开，后台任务稍后启动
-    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，提交离线令牌
-    K->>S: UserSessionManager.findOfflineUserSession()<br/>检查独立的离线会话和期限
+    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，提交离线令牌<br/>〔RFC 6749 · OIDC Core〕
+    K->>S: UserSessionManager.findOfflineUserSession()<br/>检查独立的离线会话和期限<br/>〔KC〕
     alt 有效且未撤销
-        K-->>W: 新的访问令牌和可能更新的离线凭据
-        W->>A: POST /reports（业务 API 示例），按委托生成报表
+        K-->>W: 新的访问令牌和可能更新的离线凭据<br/>〔RFC 6749 · OIDC Core〕
+        W->>A: POST /reports（业务 API 示例），按委托生成报表<br/>〔RFC 6750〕
     else 已过期或撤销
-        K-->>W: 拒绝刷新
+        K-->>W: 拒绝刷新<br/>〔RFC 6749 · OIDC Core〕
         W->>W: 停止任务并要求重新授权
     end
 ```

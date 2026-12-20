@@ -8,6 +8,16 @@
 - 前提：请求方有权进行标准交换，原令牌可被接受，目标客户端、范围和受众已配置。
 - 结果：得到目标受众的新令牌，或被策略拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、9 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 本例两跳分别使用 Bearer 访问令牌，每一跳都要验证目标受众 |
+| 3、6、8 | [RFC 8693 · 令牌交换](../standards/rfc-8693.md) [§2.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1)、[§2.2](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.2) | `subject_token`、`audience` 与 `issued_token_type` 属于令牌交换，当前标准 V2 只覆盖内部到内部场景 |
+| 4、5 | [KC · 客户端策略](../../docs/guides/server-admin/managing-clients.adoc) | 选择交换 Provider 和限制可用目标是产品策略，不保证任意外部令牌都可交换 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,17 +28,17 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant RB as 资源服务器
-    C->>A: GET /orders/{id}（业务 API 示例），提交原令牌
+    C->>A: GET /orders/{id}（业务 API 示例），提交原令牌<br/>〔RFC 6750〕
     A->>A: 验证来源和调用资格，确定下一跳目标
-    A->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>认证请求方，提交 subject_token、类型和 audience
-    K->>K: TokenExchangeGrantType.process()<br/>按本次请求选择交换 Provider
-    K->>S: StandardTokenExchangeProvider.tokenExchange()<br/>处理授权上下文并限制目标与范围
+    A->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>认证请求方，提交 subject_token、类型和 audience<br/>〔RFC 8693〕
+    K->>K: TokenExchangeGrantType.process()<br/>按本次请求选择交换 Provider<br/>〔KC〕
+    K->>S: StandardTokenExchangeProvider.tokenExchange()<br/>处理授权上下文并限制目标与范围<br/>〔KC〕
     alt 目标或授权条件不允许
-        K-->>A: 返回交换错误
+        K-->>A: 返回交换错误<br/>〔RFC 8693〕
         A-->>C: 不转发原令牌，返回业务失败
     else 允许
-        K-->>A: 返回新令牌与 issued_token_type
-        A->>RB: GET /inventory/{id}（下游 API 示例）<br/>仅使用面向该服务的新令牌
+        K-->>A: 返回新令牌与 issued_token_type<br/>〔RFC 8693〕
+        A->>RB: GET /inventory/{id}（下游 API 示例）<br/>仅使用面向该服务的新令牌<br/>〔RFC 6750〕
         RB->>RB: 核对自身受众、主体和可用操作
         RB-->>A: 返回授权结果
         A-->>C: 汇总业务响应

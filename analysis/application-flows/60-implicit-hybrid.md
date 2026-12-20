@@ -8,6 +8,18 @@
 - 前提：仅用于理解现有客户端；选择新方案时优先授权码和 PKCE，避免隐式授权。
 - 结果：按请求得到前通道令牌、授权码或仅状态。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、7、10、15 | [OAuth Multiple Response Type Encoding Practices](../standards/oauth-response-types.md) [§2](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#rfc.section.2)、[§4](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#rfc.section.4)、[§5](https://openid.net/specs/oauth-v2-multiple-response-types-1_0.html#rfc.section.5) | 分别理解多值组合与 `none`；后者不是静默登录参数 `prompt=none` |
+| 6 | [KC · 登录表单](../06-browser-flow.md) | 登录表单取决于本域的浏览器认证流程 |
+| 7 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.2](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.2)；[OIDC Core 1.0](../standards/oidc-core.md) [§3.2](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.2) | 区分 OAuth `token` 与 OIDC 隐式身份响应；支持历史请求不代表建议使用 |
+| 10、12、14 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.3](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.3)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.3) | 混合模式同时包含前通道结果和后端授权码兑换 |
+| 7、10 | [RFC 9700 · OAuth 安全最佳实践](../standards/rfc-9700.md) [§2.1.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.2) | 安全最佳实践限制授权响应直接返回访问令牌的方式，不要套用于仅返回授权码的流程 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,25 +30,25 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     C->>B: 打开已登记的历史授权组合
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>指定 response_type，按所选流程携带 nonce
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>指定 response_type，按所选流程携带 nonce<br/>〔OAuth Response Types〕
     K->>K: AuthorizationEndpointChecker.checkResponseType()<br/>检查允许的组合和客户端开关
     K->>S: 检查当前用户会话与授权条件
     opt 需要用户认证
         K-->>B: 返回当前浏览器登录表单
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交验证结果
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交验证结果<br/>〔KC〕
     end
     alt 隐式组合
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>按约定模式返回请求的前通道令牌
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>按约定模式返回请求的前通道令牌<br/>〔OAuth Response Types · RFC 6749 · OIDC Core · RFC 9700〕
         B->>C: 交由能读取该响应模式的客户端逻辑
         C->>C: 核对返回结果，不执行授权码兑换
     else 混合组合
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>返回 code 和指定的前通道令牌
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>返回 code 和指定的前通道令牌<br/>〔OAuth Response Types · OIDC Core · RFC 6749 · RFC 9700〕
         B->>C: 传递结果并核对关联
-        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code，后通道兑换 code
+        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>grant_type=authorization_code，后通道兑换 code<br/>〔OIDC Core · RFC 6749〕
         K-->>C: 返回后通道结果
-        C->>C: 验证各结果的一致性
+        C->>C: 验证各结果的一致性<br/>〔OIDC Core · RFC 6749〕
     else response_type 为 none
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>仅返回协议状态，不附 code 或令牌
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>仅返回协议状态，不附 code 或令牌<br/>〔OAuth Response Types〕
         B->>C: 完成当前事务，不据此建立 API 访问资格
     end
 ```

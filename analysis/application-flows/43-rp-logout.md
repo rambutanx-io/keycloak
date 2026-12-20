@@ -8,6 +8,16 @@
 - 前提：注册允许的退出回调，准备本次注销关联值，区分结束本地会话与结束身份提供方会话。
 - 结果：处理 SSO 注销，按配置返回应用或显示结果页。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 5、6、7 | [OIDC RP-Initiated Logout 1.0](../standards/oidc-rp-logout.md) [§2](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#rfc.section.2) | 由 RP 请求 OP 注销，可经 GET 或表单 POST 提交 `id_token_hint` 等参数 |
+| 11 | [KC · 注销确认](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L378) | 注销确认表单及内部校验是 Keycloak 页面逻辑，不是 RP 的第二个注销接口 |
+| 13、14、15 | [OIDC RP-Initiated Logout 1.0](../standards/oidc-rp-logout.md) [§3](https://openid.net/specs/openid-connect-rpinitiated-1_0.html#rfc.section.3) | 注销后按获准的 `post_logout_redirect_uri` 返回，应用核对 `state` |
+
 ## 交互时序
 
 ```mermaid
@@ -23,24 +33,24 @@ sequenceDiagram
     W->>W: 保存必要的退出关联信息并结束本地登录态
     W-->>B: 导航至 end_session_endpoint，带提示和允许的返回地址
     alt 普通浏览器导航
-        B->>K: GET /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>id_token_hint、post_logout_redirect_uri 和 state
+        B->>K: GET /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>id_token_hint、post_logout_redirect_uri 和 state<br/>〔RP Logout〕
     else 表单提交，不含 refresh_token
-        B->>K: POST /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>以表单字段传递注销参数
+        B->>K: POST /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>以表单字段传递注销参数<br/>〔RP Logout〕
     end
-    K->>K: LogoutEndpoint.logout()<br/>验证客户端、提示和登记的回跳地址
+    K->>K: LogoutEndpoint.logout()<br/>验证客户端、提示和登记的回跳地址<br/>〔RP Logout〕
     alt 回跳地址不可信
         K-->>B: 显示本地错误，不跳转至未验证目标
     else 请求可处理
         opt 当前需要用户确认
             K-->>B: LogoutEndpoint.displayLogoutConfirmationScreen()<br/>200 logout-confirm.ftl
             U->>B: 确认退出
-            B->>K: POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm<br/>LogoutEndpoint.logoutConfirmAction()<br/>核对确认表单所属的注销事务
+            B->>K: POST /realms/{realm}/protocol/openid-connect/logout/logout-confirm<br/>LogoutEndpoint.logoutConfirmAction()<br/>核对确认表单所属的注销事务<br/>〔KC〕
         end
         K->>S: AuthenticationManager.browserLogout()<br/>处理参与的客户端与协议通知
-        K-->>B: OIDCLoginProtocol.finishBrowserLogout()<br/>清理 Cookie，按配置回跳或显示结果页
+        K-->>B: OIDCLoginProtocol.finishBrowserLogout()<br/>清理 Cookie，按配置回跳或显示结果页<br/>〔RP Logout〕
         opt 配置了应用回跳
-            B->>W: GET /signed-out（应用示例），传递退出 state
-            W->>W: 校验 state，显示退出结果
+            B->>W: GET /signed-out（应用示例），传递退出 state<br/>〔RP Logout〕
+            W->>W: 校验 state，显示退出结果<br/>〔RP Logout〕
         end
     end
 ```

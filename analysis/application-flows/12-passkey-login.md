@@ -8,6 +8,16 @@
 - 前提：应用运行于适用的浏览器安全环境，Realm 配好 RP ID、认证器策略和可用凭据。
 - 结果：验证本次挑战的断言，继续认证。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | 应用对 Keycloak 发起的是 OIDC 登录，不直接调用认证器 |
+| 3、4、8、9、11 | [W3C WebAuthn Level 2](../standards/webauthn-2.md) [§7.2](https://www.w3.org/TR/webauthn-2/#sctn-verifying-assertion) | WebAuthn 规定认证断言及其校验；这里 Keycloak 是 WebAuthn 依赖方 |
+| 7、9 | [KC · WebAuthn 流程](../../docs/guides/server-admin/partials/authentication/webauthn.adoc) | 浏览器选择其他方式和提交断言的表单地址由 Keycloak 生成，不是 WebAuthn 的固定 REST 接口 |
+
 ## 交互时序
 
 ```mermaid
@@ -18,21 +28,21 @@ sequenceDiagram
     participant K as Keycloak
     participant S as 会话与用户存储
     participant F as 认证器
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>进入 Browser Flow
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>进入 Browser Flow<br/>〔OIDC Core〕
     K->>S: 建立认证事务，按需查账号与可用凭据
-    K-->>B: WebAuthnAuthenticator.authenticate()<br/>下发 challenge、RP 信息及凭据选项
-    B->>F: 调用浏览器凭据获取接口
+    K-->>B: WebAuthnAuthenticator.authenticate()<br/>下发 challenge、RP 信息及凭据选项<br/>〔WebAuthn〕
+    B->>F: 调用浏览器凭据获取接口<br/>〔WebAuthn〕
     F-->>U: 请求选择凭据及本地用户验证
     alt 用户取消或无合适凭据
         F-->>B: 返回取消或不可用状态
         opt 选择其他验证方式
-            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>按表单提交执行项选择
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>按表单提交执行项选择<br/>〔KC〕
         end
     else 验证完成
-        F-->>B: 返回凭据 ID、认证器数据、客户端数据和签名
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交断言，示例为独立 WebAuthn 表单
+        F-->>B: 返回凭据 ID、认证器数据、客户端数据和签名<br/>〔WebAuthn〕
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交断言，示例为独立 WebAuthn 表单<br/>〔WebAuthn · KC〕
         K->>S: 根据凭据和用户定位登记的公钥
-        K->>K: WebAuthnCredentialProvider.isValid()<br/>验证 RP、来源、挑战及断言
+        K->>K: WebAuthnCredentialProvider.isValid()<br/>验证 RP、来源、挑战及断言<br/>〔WebAuthn〕
         K-->>B: 继续登录或显示校验错误
     end
 ```

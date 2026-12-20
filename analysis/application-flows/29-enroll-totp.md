@@ -8,6 +8,16 @@
 - 前提：Realm 已启用该必需动作并定义 OTP 策略，示例为 TOTP。
 - 结果：成功验证首个口令后新增凭据。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | `kc_action=CONFIGURE_TOTP` 借用 OIDC 授权入口，登记请求不是 OIDC 标准参数 |
+| 5、6、10、15 | [KC · OTP 策略](../../docs/guides/server-admin/partials/authentication/otp-policies.adoc) | 二维码、设备标签、登记表单和取消回调由产品实现，不能把二维码格式归于 RFC 6238 |
+| 8、10、13 | [RFC 6238 · TOTP](../standards/rfc-6238.md) [§4](https://www.rfc-editor.org/rfc/rfc6238.html#section-4)、[§5.2](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2) | 本例以时间型口令为准，规范约束口令生成和验证窗口，不规定服务端保存界面 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,24 +30,24 @@ sequenceDiagram
     participant S as 会话与用户存储
     participant F as 认证器
     W-->>B: 生成登记动作的授权请求
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_TOTP
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=CONFIGURE_TOTP<br/>〔OIDC Core · KC〕
     K->>S: 检查当前身份和已有认证器要求
     K-->>B: 302 到登记步骤
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP
-    K-->>B: 200 login-config-totp.ftl<br/>二维码、手工设置和设备标签字段
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=CONFIGURE_TOTP<br/>〔KC〕
+    K-->>B: 200 login-config-totp.ftl<br/>二维码、手工设置和设备标签字段<br/>〔KC〕
     U->>F: 通过可信设备扫描登记信息
-    F-->>U: 显示当前动态码
+    F-->>U: 显示当前动态码<br/>〔RFC 6238〕
     U->>B: 输入验证码和设备标签
-    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交登记表单或取消操作
+    B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交登记表单或取消操作<br/>〔KC · RFC 6238〕
     alt 首次验证码或标签不符合策略
         K-->>B: 保留登记页并提示修正
     else 明确取消
         K-->>B: 回调 cancelled，不登记新凭据
     else 验证通过
-        K->>S: UpdateTotp.processAction()<br/>验证成功后保存凭据，按配置继续其他动作
+        K->>S: UpdateTotp.processAction()<br/>验证成功后保存凭据，按配置继续其他动作<br/>〔RFC 6238〕
         K-->>B: 回调动作结果
     end
-    B->>W: GET /callback（应用示例），核对本次动作结果
+    B->>W: GET /callback（应用示例），核对本次动作结果<br/>〔KC〕
 ```
 
 ## HTTP 请求与源码断点

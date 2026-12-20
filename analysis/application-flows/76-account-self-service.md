@@ -8,6 +8,17 @@
 - 前提：账户控制台、Account API 与目标功能启用，用户拥有相应账户权限。
 - 结果：在当前用户的权限范围内查看或修改资料。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、7、10、14、17 | [KC · 账户 API](../../docs/guides/server-admin/account-console.adoc) | 控制台 HTML、登录动作和个人资料 JSON 接口由本域提供；账户 API 不是 OIDC UserInfo 写接口 |
+| 5、8、9 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1) | 账户应用作为独立客户端使用自己的重定向地址和授权码，不复用调用方的管理凭据 |
+| 9 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 账户客户端使用本次 PKCE 事务的 verifier，不是业务应用的 verifier |
+| 10 | 对照：[OIDC Core 1.0](../standards/oidc-core.md) [§5.3](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.5.3) | 只需读取获准的登录声明时可改用 UserInfo；本图的资料维护并没有调用它 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,25 +31,25 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 点击个人中心
     AP->>B: 导航到受信的账户控制台地址
-    B->>K: GET /realms/{realm}/account/<br/>AccountConsole.getMainPage()<br/>Accept: text/html，请求控制台页面
+    B->>K: GET /realms/{realm}/account/<br/>AccountConsole.getMainPage()<br/>Accept: text/html，请求控制台页面<br/>〔KC〕
     K-->>B: AccountConsole.getMainPage()<br/>200 HTML 应用外壳与环境配置
     opt 账户应用没有有效登录
-        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>由账户客户端发起新的授权请求
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>由账户客户端发起新的授权请求<br/>〔OIDC Core · RFC 6749〕
         K-->>B: 按当前 SSO 状态要求交互或直接回调
         opt 需要交互
-            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交登录表单
-            K-->>B: 302 回到登记的控制台地址
+            B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交登录表单<br/>〔KC〕
+            K-->>B: 302 回到登记的控制台地址<br/>〔OIDC Core · RFC 6749〕
         end
-        B->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>账户客户端使用自己的 code 和 verifier
+        B->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>账户客户端使用自己的 code 和 verifier<br/>〔OIDC Core · RFC 6749 · RFC 7636〕
     end
-    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>Accept: application/json，带账户访问令牌
+    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>Accept: application/json，带账户访问令牌<br/>〔KC〕
     K->>S: AccountRestService.account()<br/>读取用户及可见资料元数据
     K-->>B: 返回允许的字段及限制
     U->>B: 修改允许更新的资料
-    B->>K: POST /realms/{realm}/account<br/>AccountRestService.updateAccount()<br/>Content-Type: application/json
+    B->>K: POST /realms/{realm}/account<br/>AccountRestService.updateAccount()<br/>Content-Type: application/json<br/>〔KC〕
     K->>S: AccountRestService.updateAccount()<br/>校验 User Profile 字段权限与写入条件
     K-->>B: 返回 204 或字段校验错误
-    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>保存后重新读取资料
+    B->>K: GET /realms/{realm}/account<br/>AccountRestService.account()<br/>保存后重新读取资料<br/>〔KC〕
     K-->>B: 200 返回当前用户允许查看的数据
 ```
 

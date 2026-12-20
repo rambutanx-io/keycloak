@@ -8,6 +8,18 @@
 - 前提：已配置 Kerberos 或 LDAP 集成、服务主体、浏览器协商策略及 Browser Flow 的 SPNEGO 执行项。
 - 结果：Kerberos 主体映射为 Keycloak 用户。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | 触发协商的是访问本域授权端点的浏览器请求 |
+| 3、6 | [RFC 4559 · HTTP Negotiate](../standards/rfc-4559.md) [§4.1](https://www.rfc-editor.org/rfc/rfc4559.html#section-4.1)、[§4.2](https://www.rfc-editor.org/rfc/rfc4559.html#section-4.2) | 浏览器处理 HTTP `WWW-Authenticate: Negotiate` 挑战，在原请求地址提交协商数据 |
+| 4、5 | [RFC 4120 · Kerberos V5](../standards/rfc-4120.md) [§3.3](https://www.rfc-editor.org/rfc/rfc4120.html#section-3.3)、[§3.2](https://www.rfc-editor.org/rfc/rfc4120.html#section-3.2) | 域身份与服务票据由 Kerberos 体系提供，浏览器可复用已有票据 |
+| 6、7 | [RFC 4178 · SPNEGO](../standards/rfc-4178.md) [§3](https://www.rfc-editor.org/rfc/rfc4178.html#section-3) | SPNEGO 在 GSS 层选择安全机制，和 HTTP 头部传输分层 |
+| 11 | [KC · 桌面协商接入](../../docs/guides/server-admin/partials/authentication/kerberos.adoc) | 不支持协商时是否有备用表单由本域执行项要求决定 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,18 +31,18 @@ sequenceDiagram
     participant KD as Kerberos 服务
     participant S as 会话与用户存储
     U->>B: 从桌面打开应用并被引导至 Keycloak
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>普通浏览器授权请求
-    K-->>B: SpnegoAuthenticator.challengeNegotiation()<br/>401 WWW-Authenticate: Negotiate
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>普通浏览器授权请求<br/>〔OIDC Core〕
+    K-->>B: SpnegoAuthenticator.challengeNegotiation()<br/>401 WWW-Authenticate: Negotiate<br/>〔RFC 4559〕
     alt 浏览器具备相应域身份
-        B->>KD: 通过操作系统取得或复用服务票据
-        KD-->>B: 返回可用于目标服务的票据结果
-        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>带 Authorization: Negotiate 重试受挑战的原地址
-        K->>K: SPNEGOAuthenticator.establishContext()<br/>通过 GSS 上下文验证
+        B->>KD: 通过操作系统取得或复用服务票据<br/>〔RFC 4120〕
+        KD-->>B: 返回可用于目标服务的票据结果<br/>〔RFC 4120〕
+        B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>带 Authorization: Negotiate 重试受挑战的原地址<br/>〔RFC 4559 · RFC 4178〕
+        K->>K: SPNEGOAuthenticator.establishContext()<br/>通过 GSS 上下文验证<br/>〔RFC 4178〕
         K->>S: KerberosFederationProvider.findOrCreateAuthenticatedUser()<br/>查找或映射 Kerberos 主体
         S-->>K: 对应的 Realm 用户
         K-->>B: 按流程继续额外验证或返回应用
     else 浏览器不具备协商条件
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>可选 SPNEGO 挑战页提交备用表单
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>可选 SPNEGO 挑战页提交备用表单<br/>〔KC〕
         K-->>B: 显示表单或终止登录
     end
 ```

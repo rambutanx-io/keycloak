@@ -8,6 +8,17 @@
 - 前提：目标客户端和策略允许 OAuth 请求，已配置有效回调和所需访问范围。
 - 结果：客户端取得访问令牌，不应期待 OIDC ID Token。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、12、13、14 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1)；[RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3)、[§4.5](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.5) | 这是申请 API 访问资格的授权码流程，未请求 `openid`，不能期待 OIDC ID Token |
+| 5、7、10 | [KC · 同意记录](../business-domains/13-consent.md) | 授权服务器仍可要求登录和同意；是否显示表单并不能判断是 OAuth 还是 OIDC |
+| 11 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2.1) | 用户拒绝时处理授权错误而不是兑换授权码 |
+| 16 | [RFC 6750 · Bearer](../standards/rfc-6750.md) [§2.1](https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1) | 访问目标 API 时只使用符合该 API 要求的访问令牌 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,24 +31,24 @@ sequenceDiagram
     participant A as 业务 API
     U->>C: 请求连接一个外部 API
     C->>B: 创建独立授权事务和 PKCE，申请已配置的 API scope
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，scope 中不含 openid
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>response_type=code，scope 中不含 openid<br/>〔RFC 6749 · RFC 7636〕
     opt 身份仍需验证
         K-->>B: 显示本域登录表单
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>用户登录授权服务器
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>用户登录授权服务器<br/>〔KC〕
     end
     K-->>B: 本例需要同意，302 进入授权步骤
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=OAUTH_GRANT<br/>〔KC〕
     K-->>B: 展示 API 所需范围
     U->>B: 确认申请的访问范围
-    B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交允许或拒绝决定
+    B->>K: POST /realms/{realm}/login-actions/consent<br/>LoginActionsService.processConsent()<br/>提交允许或拒绝决定<br/>〔KC〕
     alt 用户拒绝或范围不允许
-        K-->>B: OIDCLoginProtocol.sendError()<br/>返回相应错误，不发放本次授权码
+        K-->>B: OIDCLoginProtocol.sendError()<br/>返回相应错误，不发放本次授权码<br/>〔RFC 6749〕
     else 授权通过
-        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 回到应用，携带 code 和 state
-        B->>C: GET /callback（应用示例），核对授权响应
-        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按授权码方式兑换，使用原来的 code_verifier
+        K-->>B: OIDCLoginProtocol.authenticated()<br/>302 回到应用，携带 code 和 state<br/>〔RFC 6749 · RFC 7636〕
+        B->>C: GET /callback（应用示例），核对授权响应<br/>〔RFC 6749 · RFC 7636〕
+        C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ AuthorizationCodeGrantType.process()<br/>按授权码方式兑换，使用原来的 code_verifier<br/>〔RFC 6749 · RFC 7636〕
         K-->>C: OAuth2GrantTypeBase.createTokenResponseBuilder()<br/>返回访问令牌及适用的刷新凭据，没有 OIDC ID Token
-        C->>A: GET /orders（业务 API 示例），使用面向该服务的令牌
+        C->>A: GET /orders（业务 API 示例），使用面向该服务的令牌<br/>〔RFC 6750〕
         A-->>C: 返回授权范围内的数据
     end
 ```

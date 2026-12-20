@@ -8,6 +8,15 @@
 - 前提：Realm 支持所需语言，实际主题与认证器使用相应提示，用户偏好写入取决于存储策略。
 - 结果：选定显示语言或预填账号，仍需正常认证。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1) | `ui_locales` 提示用户界面语言，`login_hint` 提示账号，两者都不构成已验证身份 |
+| 7、10、11 | [KC · 语言选择](../../docs/guides/server-admin/partials/configuring-realms/proc-configuring-internationalization.adoc) | 页面切换用的 `kc_locale`、登录表单与保存用户偏好的动作由 Keycloak 实现 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,17 +29,17 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>C: 选择界面语言并点击登录
     C->>B: 构造带可选提示的授权请求
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>ui_locales 与适用的 login_hint
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>ui_locales 与适用的 login_hint<br/>〔OIDC Core〕
     K->>S: AuthorizationEndpoint.updateAuthenticationSession()<br/>保存当前请求中的提示信息
     K->>K: DefaultLocaleSelectorProvider.resolveLocale()<br/>读取支持的语言与适用偏好
     K-->>B: UsernamePasswordForm.authenticate()<br/>显示登录页，按配置预填账号
     opt 用户显式选择另一种语言
-        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>本例是登录页，跟随含 kc_locale 的生成链接
+        B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>本例是登录页，跟随含 kc_locale 的生成链接<br/>〔KC〕
         K-->>B: 返回本次流程的本地化页面
     end
     U->>B: 确认实际账号并完成身份验证
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前执行项的表单
-    K->>S: UpdateUserLocaleAction.evaluateTriggers()<br/>更新语言偏好或维护语言 Cookie
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>提交当前执行项的表单<br/>〔KC〕
+    K->>S: UpdateUserLocaleAction.evaluateTriggers()<br/>更新语言偏好或维护语言 Cookie<br/>〔KC〕
     K-->>B: 按流程继续，语言选择本身不授予权限
 ```
 

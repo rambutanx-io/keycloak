@@ -8,6 +8,16 @@
 - 前提：为下游登记后通道地址并维护发行者、主体或 sid 与应用本地会话的映射。
 - 结果：接收端验证 Logout Token 并清理关联会话。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 1、2 | [OIDC Back-Channel Logout 1.0](../standards/oidc-backchannel.md) [§2.4](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.4)、[§2.5](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.5)、[§2.6](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.6) | 接收上游通知时本域是 RP，校验提交的 `logout_token` 和关联身份 |
+| 4、5、6、8 | [OIDC Back-Channel Logout 1.0](../standards/oidc-backchannel.md) [§2.5](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.5)、[§2.6](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.6)、[§2.8](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.8) | 向下游发送通知时本域是 OP，应用验证 Logout Token 后返回处理结果 |
+| 3、11 | [KC · 会话实现](../11-session-models.md) | 上下游会话标识之间的查找与内部清理由 Keycloak 负责 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,23 +29,23 @@ sequenceDiagram
     participant R as 下游应用
     participant E as 应用会话
     opt 注销由受信的上游 IdP 发起
-        I->>K: POST /realms/{realm}/protocol/openid-connect/logout/backchannel-logout<br/>LogoutEndpoint.backchannelLogout()<br/>上游提交 logout_token
-        K->>K: TokenManager.verifyLogoutToken()<br/>验证上游签名、受众和事件语义
+        I->>K: POST /realms/{realm}/protocol/openid-connect/logout/backchannel-logout<br/>LogoutEndpoint.backchannelLogout()<br/>上游提交 logout_token<br/>〔Back-Channel Logout〕
+        K->>K: TokenManager.verifyLogoutToken()<br/>验证上游签名、受众和事件语义<br/>〔Back-Channel Logout〕
     end
-    K->>S: 定位应终止的用户和客户端会话
+    K->>S: 定位应终止的用户和客户端会话<br/>〔KC〕
     loop 对已配置的下游应用
-        K->>K: OIDCLoginProtocol.backchannelLogout()<br/>选择下游应用配置的注销方式
-        K->>R: POST {应用登记的后通道注销地址}<br/>ResourceAdminManager.logoutClientSessionWithBackchannelLogoutUrl()<br/>表单携带本次 logout_token
-        R->>R: 验证令牌用途、签名、issuer、audience 和会话线索
+        K->>K: OIDCLoginProtocol.backchannelLogout()<br/>选择下游应用配置的注销方式<br/>〔Back-Channel Logout〕
+        K->>R: POST {应用登记的后通道注销地址}<br/>ResourceAdminManager.logoutClientSessionWithBackchannelLogoutUrl()<br/>表单携带本次 logout_token<br/>〔Back-Channel Logout〕
+        R->>R: 验证令牌用途、签名、issuer、audience 和会话线索<br/>〔Back-Channel Logout〕
         alt 合法通知
             R->>E: 清理匹配的本地会话或幂等确认已不存在
-            R-->>K: 返回处理成功
+            R-->>K: 返回处理成功<br/>〔Back-Channel Logout〕
         else 校验或交付失败
             R-->>K: 返回错误或请求超时
             K->>K: 记录通知结果，不能确认该应用已完成清理
         end
     end
-    K->>S: 完成本次服务器端注销处理
+    K->>S: 完成本次服务器端注销处理<br/>〔KC〕
 ```
 
 ## HTTP 请求与源码断点

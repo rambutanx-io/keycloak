@@ -8,6 +8,16 @@
 - 前提：已显式启用删除动作，用户拥有 account 客户端所需角色，业务方已评估外部存储影响。
 - 结果：删除成功显示结果页，或取消及明确拒绝。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | `kc_action=delete_account` 使用 OIDC 授权入口，不是标准注销请求 |
+| 5、7、12、13、14 | [KC · 删除账号](../../docs/guides/server-admin/partials/managing-users/proc-allow-user-to-delete-account.adoc) | 重新认证、删除权限、确认页与账号删除是产品行为；成功可能只显示信息页 |
+| 13 | 对照：[RFC 7644 · SCIM Protocol](../standards/rfc-7644.md) [§3.6](https://www.rfc-editor.org/rfc/rfc7644.html#section-3.6) | SCIM 资源删除是独立的供应接口，不是此处的用户自助删除流程 |
+
 ## 交互时序
 
 ```mermaid
@@ -20,21 +30,21 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>AP: 选择删除账号并查看影响范围
     AP->>B: 生成独立的删除动作授权事务
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_account
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=delete_account<br/>〔OIDC Core · KC〕
     K-->>B: 要求用户重新主动认证
-    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成主动认证
+    B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>完成主动认证<br/>〔KC〕
     K-->>B: 302 引导进入删除动作
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=delete_account
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>execution=delete_account<br/>〔KC〕
     K->>S: DeleteAccount.clientHasDeleteAccountRole()<br/>核对当前用户与删除权限
     alt 权限不满足
         K-->>B: 显示不可删除提示
     else 可执行
         K-->>B: 显示 delete-account-confirm.ftl
         U->>B: 明确确认或取消
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次动作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>确认或取消本次动作<br/>〔KC〕
         alt 确认且存储删除成功
-            K->>S: DeleteAccount.processAction()<br/>删除用户并清理本次认证会话
-            K-->>B: 200 info.ftl 显示已删除，不自动发放新授权码
+            K->>S: DeleteAccount.processAction()<br/>删除用户并清理本次认证会话<br/>〔KC〕
+            K-->>B: 200 info.ftl 显示已删除，不自动发放新授权码<br/>〔KC〕
         else 取消或存储拒绝删除
             K-->>B: 提示失败或取消，不宣称删除成功
         end

@@ -8,6 +8,17 @@
 - 前提：配置对应 WebAuthn 策略、RP ID、浏览器安全上下文和已启用的登记动作。
 - 结果：写入新的公钥凭据关联。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 4 | [OIDC Core 1.0](../standards/oidc-core.md) [§3.1.2.1](https://openid.net/specs/openid-connect-core-1_0.html#rfc.section.3.1.2.1)；[KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 动作名由 Keycloak 定义，不是 W3C WebAuthn 的 HTTP 参数 |
+| 7、12、14 | [KC · WebAuthn 流程](../../docs/guides/server-admin/partials/authentication/webauthn.adoc) | 获取登记页面、提交或取消操作是 Keycloak 的页面交互 |
+| 8、9、13、14、15 | [W3C WebAuthn Level 2](../standards/webauthn-2.md) [§7.1](https://www.w3.org/TR/webauthn-2/#sctn-registering-a-new-credential) | 这里执行注册仪式，浏览器创建公钥凭据，服务端检查登记结果；已有凭据登录对应 §7.2 |
+| 18 | [KC · AIA 扩展](../../docs/guides/server-admin/partials/managing-users/con-aia.adoc#L14) | 浏览器带回动作状态，不把认证器的私钥交给应用 |
+
 ## 交互时序
 
 ```mermaid
@@ -22,24 +33,24 @@ sequenceDiagram
     U->>B: 选择新增认证器
     B->>W: GET /settings/security-keys（应用示例）
     W-->>B: 按登记类型发起 OIDC 动作
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=webauthn-register<br/>或 webauthn-register-passwordless
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>kc_action=webauthn-register<br/>或 webauthn-register-passwordless<br/>〔OIDC Core · KC〕
     K->>S: 核对身份与登记策略
     K-->>B: 302 至登记动作
-    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>由当前 execution 选择登记类型
-    K-->>B: 200 webauthn-register.ftl 和注册挑战
-    B->>F: 调用浏览器凭据创建接口
+    B->>K: GET /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionGET()<br/>由当前 execution 选择登记类型<br/>〔KC〕
+    K-->>B: 200 webauthn-register.ftl 和注册挑战<br/>〔WebAuthn〕
+    B->>F: 调用浏览器凭据创建接口<br/>〔WebAuthn〕
     F-->>U: 请求用户在设备上确认
     alt 用户取消或设备不支持
         F-->>B: 返回错误或取消结果
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>选择取消时提交当前页面的取消动作
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>选择取消时提交当前页面的取消动作<br/>〔KC〕
     else 成功创建
-        F-->>B: 返回凭据标识、公钥相关数据及证明
-        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交浏览器登记结果
-        K->>K: WebAuthnRegister.processAction()<br/>检查挑战、来源、RP 与注册策略
+        F-->>B: 返回凭据标识、公钥相关数据及证明<br/>〔WebAuthn〕
+        B->>K: POST /realms/{realm}/login-actions/required-action<br/>LoginActionsService.requiredActionPOST()<br/>提交浏览器登记结果<br/>〔KC · WebAuthn〕
+        K->>K: WebAuthnRegister.processAction()<br/>检查挑战、来源、RP 与注册策略<br/>〔WebAuthn〕
         K->>S: 仅验证成功后保存凭据
         K-->>B: 继续回调或显示验证失败
     end
-    B->>W: 收到回调时 GET /callback（应用示例）<br/>核对动作状态
+    B->>W: 收到回调时 GET /callback（应用示例）<br/>核对动作状态<br/>〔KC〕
 ```
 
 ## HTTP 请求与源码断点

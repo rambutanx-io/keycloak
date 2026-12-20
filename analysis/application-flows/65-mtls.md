@@ -8,6 +8,16 @@
 - 前提：已配置可信证书链、端点别名、客户端身份规则和资源服务的绑定验证。
 - 结果：按配置认证客户端或签发与证书绑定的访问令牌。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 3、4 | [RFC 8705 · OAuth mTLS](../standards/rfc-8705.md) [§2](https://www.rfc-editor.org/rfc/rfc8705.html#section-2)；[RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.4) | 客户端证书认证与授权类型是两个维度，图中以客户端凭据授权为例 |
+| 5、6、7、8 | [RFC 8705 · OAuth mTLS](../standards/rfc-8705.md) [§3](https://www.rfc-editor.org/rfc/rfc8705.html#section-3)、[§3.1](https://www.rfc-editor.org/rfc/rfc8705.html#section-3.1) | 令牌的 `cnf` 可包含证书指纹，资源服务器核验出示证书与令牌是否绑定 |
+| 2 | 对照：[RFC 9440 · 证书转发头](../standards/rfc-9440.md) [§2](https://www.rfc-editor.org/rfc/rfc9440.html#section-2) | 只有使用受信代理和规定的证书转发头时才适用，不是 mTLS 的必要步骤 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,12 +29,12 @@ sequenceDiagram
     participant A as 业务 API
     W->>CA: 向受信令牌端点建立 mTLS 连接
     CA->>K: TLS 层传递已检查的客户端证书上下文
-    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ClientCredentialsGrantType.process()<br/>本例为 client_credentials，走受信 mTLS 连接
-    K->>K: X509ClientAuthenticator.authenticateClient()<br/>先验证客户端证书与注册信息，再处理 Grant
-    K->>K: OAuth2GrantTypeBase.checkAndBindMtlsHoKToken()<br/>按配置把证书指纹放入 cnf
-    K-->>W: 返回证书绑定的访问令牌
-    W->>A: GET /orders（业务 API 示例）<br/>使用对应证书建立连接并出示令牌
-    A->>A: 核验签名、受众、时效与证书指纹
+    W->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ ClientCredentialsGrantType.process()<br/>本例为 client_credentials，走受信 mTLS 连接<br/>〔RFC 8705 · RFC 6749〕
+    K->>K: X509ClientAuthenticator.authenticateClient()<br/>先验证客户端证书与注册信息，再处理 Grant<br/>〔RFC 8705 · RFC 6749〕
+    K->>K: OAuth2GrantTypeBase.checkAndBindMtlsHoKToken()<br/>按配置把证书指纹放入 cnf<br/>〔RFC 8705〕
+    K-->>W: 返回证书绑定的访问令牌<br/>〔RFC 8705〕
+    W->>A: GET /orders（业务 API 示例）<br/>使用对应证书建立连接并出示令牌<br/>〔RFC 8705〕
+    A->>A: 核验签名、受众、时效与证书指纹<br/>〔RFC 8705〕
     alt 证书和令牌绑定均有效
         A-->>W: 继续业务权限检查并返回结果
     else 证明不成立

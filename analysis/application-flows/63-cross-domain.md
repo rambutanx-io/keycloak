@@ -8,6 +8,17 @@
 - 前提：双方明确配置信任关系、客户端许可、主体对应与受众，ID-JAG 需独立的实验特性。
 - 结果：B 按本域信任与权限签发目标令牌。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、5 | [OAuth 跨域身份与授权链（草案 -17）](../standards/oauth-chaining.md) [§2.3](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-chaining-17.html#section-2.3)、[§2.4](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-chaining-17.html#section-2.4) | 两个域分别执行交换和断言授权；此处章节按跨域授权链草案 -17 定位 |
+| 2、4 | [RFC 8693 · 令牌交换](../standards/rfc-8693.md) [§2.1](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.1)、[§2.2](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.2) | 域 A 接受原令牌并按策略签发面向另一域的授权材料 |
+| 5、9 | [RFC 7523 · JWT Bearer](../standards/rfc-7523.md) [§2.1](https://www.rfc-editor.org/rfc/rfc7523.html#section-2.1)、[§3](https://www.rfc-editor.org/rfc/rfc7523.html#section-3) | 域 B 验证 JWT 断言和调用客户端，再签发本域访问令牌 |
+| 4、6 | 对照：[Identity Assertion JWT Grant（草案 -01）](../standards/oauth-id-jag.md) [§4.3](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-01.html#section-4.3)、[§4.4](https://www.ietf.org/archive/id/draft-ietf-oauth-identity-assertion-authz-grant-01.html#section-4.4) | 若使用 ID-JAG，还需符合该草案的专门断言类型及额外约束，本仓库该分支为实验性 |
+
 ## 交互时序
 
 ```mermaid
@@ -19,16 +30,16 @@ sequenceDiagram
     participant X as 第二个授权域
     participant A as 业务 API
     U->>C: 授权应用调用第二个业务系统
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>域 A：在原授权服务器申请目标域可用的断言
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ TokenExchangeGrantType.process()<br/>域 A：在原授权服务器申请目标域可用的断言<br/>〔跨域授权草案 · RFC 8693〕
     K->>K: StandardTokenExchangeProvider.tokenExchange()<br/>核验原令牌、请求方和目标范围
-    K-->>C: 受限的中间授权断言
-    C->>X: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>域 B：在另一发行者提交 assertion 与客户端认证
+    K-->>C: 受限的中间授权断言<br/>〔RFC 8693〕
+    C->>X: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ JWTAuthorizationGrantType.process()<br/>域 B：在另一发行者提交 assertion 与客户端认证<br/>〔跨域授权草案 · RFC 7523〕
     X->>X: JWTAuthorizationGrantType.process()<br/>核对可信 issuer、受众、调用者与主体
     alt 目标域拒绝或无法映射
         X-->>C: 授权失败
         C-->>U: 停止跨域访问或提示补充授权
     else 目标域授予
-        X-->>C: 返回面向目标 API 的域 B 访问令牌
+        X-->>C: 返回面向目标 API 的域 B 访问令牌<br/>〔RFC 7523〕
         C->>A: GET /reports（域 B 业务 API 示例）<br/>使用域 B 签发的访问令牌
         A->>A: 按域 B 的信任与业务规则校验
         A-->>C: 返回获准结果

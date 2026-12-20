@@ -8,6 +8,17 @@
 - 前提：应用为每个事务保存独立的 state、verifier、目标和超时，不用一份全局参数覆盖所有标签页。
 - 结果：明确本次登录是继续、失败还是重新开始。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 4、5 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§3.1.2.4](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.1.2.4)；[RFC 9700 · OAuth 安全最佳实践](../standards/rfc-9700.md) [§2.1](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1) | 回调 URI 不可信时不得把用户重定向至该地址，浏览器可能停留在本域错误页 |
+| 3、8 | [RFC 7636 · PKCE](../standards/rfc-7636.md) [§4.1](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.1)、[§4.3](https://www.rfc-editor.org/rfc/rfc7636.html#section-4.3) | 不同标签页应保留各自授权事务的 verifier 与 challenge |
+| 6、7 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§4.1.2.1](https://www.rfc-editor.org/rfc/rfc6749.html#section-4.1.2.1) | 回调有效时才能按协议返回 `error` 和原 `state`，由应用定位失败事务 |
+| 9、11、15、18 | [KC · 流程重启](../../services/src/main/java/org/keycloak/services/resources/LoginActionsService.java#L234) | `tab_id`、`execution`、旧表单校验和重启地址是本域实现，不是 OAuth 的 `state` |
+
 ## 交互时序
 
 ```mermaid
@@ -20,28 +31,28 @@ sequenceDiagram
     participant S as 会话与用户存储
     U->>B: 在两个标签页分别发起登录
     B->>W: GET /login（应用示例），分别建立授权事务
-    W-->>B: 返回不同 state 和 PKCE 挑战的授权 URL
-    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>两个标签页分别携带自己的 state 和 challenge
+    W-->>B: 返回不同 state 和 PKCE 挑战的授权 URL<br/>〔RFC 7636〕
+    B->>K: GET /realms/{realm}/protocol/openid-connect/auth<br/>AuthorizationEndpoint.buildGet()<br/>两个标签页分别携带自己的 state 和 challenge<br/>〔RFC 6749 · RFC 9700〕
     alt 回调 URI 未通过检查
-        K-->>B: AuthorizationEndpointChecker.checkRedirectUri()<br/>仅在本域展示错误，不访问不可信回调
+        K-->>B: AuthorizationEndpointChecker.checkRedirectUri()<br/>仅在本域展示错误，不访问不可信回调<br/>〔RFC 6749 · RFC 9700〕
     else 回调可信但请求不受支持
-        K-->>B: AuthorizationEndpoint.redirectErrorToClient()<br/>对允许回跳的错误返回 302
-        B->>W: GET /callback（应用示例），交付 error 与 state
-        W->>W: 终止匹配事务，不消费其他标签页的 verifier
+        K-->>B: AuthorizationEndpoint.redirectErrorToClient()<br/>对允许回跳的错误返回 302<br/>〔RFC 6749〕
+        B->>W: GET /callback（应用示例），交付 error 与 state<br/>〔RFC 6749〕
+        W->>W: 终止匹配事务，不消费其他标签页的 verifier<br/>〔RFC 7636〕
     else 请求有效
-        K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>同一根会话下各自创建认证进度
+        K->>S: AuthorizationEndpointBase.createAuthenticationSession()<br/>同一根会话下各自创建认证进度<br/>〔KC〕
         K-->>B: 发送各自的表单 action
-        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用旧页面生成的表单 action
+        B->>K: POST /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticateForm()<br/>使用旧页面生成的表单 action<br/>〔KC〕
         K->>S: SessionCodeChecks.verifyActiveAndValidAction()<br/>将 tab、当前执行项和有效期关联检查
         alt 仍有效
             K-->>B: 继续对应认证，不替换另一标签页的事务
         else 已过期或步骤不再适用
             K-->>B: 返回失效、重新开始或其他受控处理页面
             opt 服务端提供可用的重新开始链接
-                B->>K: GET /realms/{realm}/login-actions/restart<br/>LoginActionsService.restartSession()<br/>使用服务端提供的重启链接
+                B->>K: GET /realms/{realm}/login-actions/restart<br/>LoginActionsService.restartSession()<br/>使用服务端提供的重启链接<br/>〔KC〕
                 K->>K: AuthenticationProcessor.resetFlow()<br/>核对现有会话后，按当前流程重置进度
                 K-->>B: 302 指向恢复后的执行地址
-                B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>本例回到普通认证，注册与恢复分支路径不同
+                B->>K: GET /realms/{realm}/login-actions/authenticate<br/>LoginActionsService.authenticate()<br/>本例回到普通认证，注册与恢复分支路径不同<br/>〔KC〕
                 K-->>B: 返回新的登录页面
             end
         end

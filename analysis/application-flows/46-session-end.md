@@ -8,6 +8,17 @@
 - 前提：当前用户拥有相应账户操作权限，旧式客户端必须满足该端点的认证规则。
 - 结果：按选定范围结束会话，其他会话分别验证。
 
+<a id="specs"></a>
+
+## 标准与规范对照
+
+| 步骤 | 实现专题与规范原文 | 对应的消息与边界 |
+| --- | --- | --- |
+| 2、4、5 | [KC · 账户 API](../../docs/guides/server-admin/account-console.adoc) | 设备与应用会话管理是账户 API，不是 OIDC Session Management 的 iframe 协议 |
+| 6 | [KC · 兼容注销](../../services/src/main/java/org/keycloak/protocol/oidc/endpoints/LogoutEndpoint.java#L357) | POST 携带 `refresh_token` 的旧式注销与标准 RP-Initiated Logout 使用同一路径，但请求契约不同 |
+| 9 | [OIDC Back-Channel Logout 1.0](../standards/oidc-backchannel.md) [§2.5](https://openid.net/specs/openid-connect-backchannel-1_0.html#rfc.section.2.5) | 仅在使用 OIDC 后通道通知的分支中适用 |
+| 12、13 | [RFC 6749 · OAuth 2.0](../standards/rfc-6749.md) [§6](https://www.rfc-editor.org/rfc/rfc6749.html#section-6) | 用刷新请求验证注销结果是独立操作，并非注销消息的一部分 |
+
 ## 交互时序
 
 ```mermaid
@@ -21,26 +32,26 @@ sequenceDiagram
     participant R as 下游应用
     alt 账户中心结束指定会话
         U->>B: 选择目标设备
-        B->>K: GET /realms/{realm}/account/sessions/devices<br/>SessionResource.devices()<br/>列出当前用户的设备会话
+        B->>K: GET /realms/{realm}/account/sessions/devices<br/>SessionResource.devices()<br/>列出当前用户的设备会话<br/>〔KC〕
         K-->>B: 返回本人的设备与会话
-        B->>K: DELETE /realms/{realm}/account/sessions/{id}<br/>SessionResource.logout()<br/>按会话 id 结束登录
+        B->>K: DELETE /realms/{realm}/account/sessions/{id}<br/>SessionResource.logout()<br/>按会话 id 结束登录<br/>〔KC〕
     else 账户中心断开指定应用
-        B->>K: DELETE /realms/{realm}/account/applications/{clientId}/sessions<br/>AccountRestService.revokeApplicationSessions()<br/>仅处理指定 clientId
+        B->>K: DELETE /realms/{realm}/account/applications/{clientId}/sessions<br/>AccountRestService.revokeApplicationSessions()<br/>仅处理指定 clientId<br/>〔KC〕
     else 兼容客户端按令牌注销
-        C->>K: POST /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>提交 refresh_token 和适用的客户端认证
+        C->>K: POST /realms/{realm}/protocol/openid-connect/logout<br/>LogoutEndpoint.logout()<br/>提交 refresh_token 和适用的客户端认证<br/>〔KC〕
     end
     K->>S: 核对权限、身份与目标范围
     K->>S: 清理对应会话或移除客户端关联
     opt 目标支持通知
-        K->>R: POST {应用登记的后通道注销地址}（OIDC 示例）
+        K->>R: POST {应用登记的后通道注销地址}（OIDC 示例）<br/>〔Back-Channel Logout〕
     end
     alt 来自账户中心
         K-->>B: 返回账户 API 处理结果
     else 来自旧式客户端
         K-->>C: 返回本次注销结果
     end
-    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，检查原会话资格
-    K-->>C: 依据新状态返回结果
+    C->>K: POST /realms/{realm}/protocol/openid-connect/token<br/>TokenEndpoint.processGrantRequest()<br/>→ RefreshTokenGrantType.process()<br/>grant_type=refresh_token，检查原会话资格<br/>〔RFC 6749〕
+    K-->>C: 依据新状态返回结果<br/>〔RFC 6749〕
 ```
 
 ## HTTP 请求与源码断点

@@ -10,6 +10,7 @@
 ## 从应用发起的流程与时序图阅读
 
 [应用发起的登录、授权与注册：80 个场景清单与时序图](application-flows/README.md) 先列场景，再按请求方向、用户操作、会话状态和错误分支逐步跟读。
+分篇把图中的步骤对应到规范条款、Keycloak 自有接口和源码断点，也可以[按标准反查流程](application-flows/README.md#by-standard)。
 首次接入可先看 [Web 授权码登录](application-flows/03-web-code.md)、[直接注册](application-flows/21-register-direct.md)、[用户同意](application-flows/09-consent.md) 和 [单点注销](application-flows/43-rp-logout.md)。
 
 ## 按业务领域阅读
