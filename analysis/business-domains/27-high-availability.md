@@ -6,6 +6,7 @@
 
 高可用必须同时回答登录进度能否接续、登录后的状态能否恢复、配置变更能否传播及数据库故障后数据是否一致。
 仅把应用副本数从一改成三，不能证明这些目标已经成立。
+深入实现可读[集群专题](../clustering/README.md)，其中把[会话落库](../clustering/01-stateless.md)、[配置失效传播](../clustering/06-invalidation.md)和[站点故障切换](../clustering/07-deployment.md)分开验证。
 
 ## 先按数据类型区分存储
 

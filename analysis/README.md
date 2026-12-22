@@ -19,6 +19,11 @@
 总览围绕员工入职、应用访问、企业客户接入、离职撤权和后台对账串起各领域，分篇再对应配置、源码和测试。
 需要实际接入企业目录时，可直接阅读 [User Federation：从 LDAP / AD 到应用授权](15-user-federation.md)。
 
+## 集群、缓存与高可用
+
+[专题总览与 8 篇分解](clustering/README.md) 从跨站点登录和 Realm 更新两个例子，说明 [Stateless](clustering/01-stateless.md)、[Infinispan](clustering/02-infinispan.md) 和 [JGroups](clustering/03-jgroups.md) 分别承担什么工作。
+如果目标是简化部署，先看[移除依赖的可行性](clustering/04-removal.md)与 [Multi-Cluster V2 架构](clustering/05-multi-cluster-v2.md)，再按[测试与实验](clustering/08-verification.md)核实边界。
+
 ## 直接查路径、页面和模型
 
 | 手上的线索 | 查阅入口 |
