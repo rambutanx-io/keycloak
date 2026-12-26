@@ -26,8 +26,10 @@
 
 ## 集群、缓存与高可用
 
-[专题总览与 8 篇分解](clustering/README.md) 从跨站点登录和 Realm 更新两个例子，说明 [Stateless](clustering/01-stateless.md)、[Infinispan](clustering/02-infinispan.md) 和 [JGroups](clustering/03-jgroups.md) 分别承担什么工作。
+[专题总览与 10 篇分解](clustering/README.md) 从跨站点登录和 Realm 更新两个例子，说明 [Stateless](clustering/01-stateless.md)、[Infinispan](clustering/02-infinispan.md) 和 [JGroups](clustering/03-jgroups.md) 分别承担什么工作。
 如果目标是简化部署，先看[移除依赖的可行性](clustering/04-removal.md)与 [Multi-Cluster V2 架构](clustering/05-multi-cluster-v2.md)，再按[测试与实验](clustering/08-verification.md)核实边界。
+
+在 Kubernetes 上部署双站点时，可按[官方 Multi-Cluster V2 Operator 蓝图详解](clustering/09-operator-blueprint.md)准备集群与 CR，再读 [Keycloak Operator 工作原理与工作流程](clustering/10-operator-internals.md)，跟踪首次部署、扩容、证书轮换和升级。
 
 ## 直接查路径、页面和模型
 

@@ -339,6 +339,9 @@ sequenceDiagram
 
 ## 7. 部署参考：两个 OpenShift 集群各一套 Keycloak Operator
 
+如需按官方发布页逐项部署，请读独立专题 [09｜官方 Multi-Cluster V2 Operator 部署蓝图详解](09-operator-blueprint.md)，其中保留了官方示例的自定义镜像、`Auto` 更新策略及八个配置标注。
+本节用 Operator 默认镜像说明流量路径和外层 LB 配置。
+
 以下按官方 [V2 Kubernetes 部署步骤](../../docs/guides/high-availability/multi-cluster-v2/deploy-keycloak-kubernetes.adoc#L30)和 [Keycloak CR 示例](../../docs/guides/high-availability/examples/generated/keycloak-stateless.yaml#L76)整理一份双站点模板。
 选择 OpenShift 是为了明确给出 TLS 透传和负载均衡注解的实现；其他 Kubernetes 发行版需换成对应控制器的配置，不应原样复制 `openshift-default` 或 HAProxy 注解。
 这份 CR 仅声明 Keycloak，不会创建外部 LB、DNS、数据库集群或跨站同步复制。

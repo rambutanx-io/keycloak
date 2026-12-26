@@ -52,6 +52,8 @@ bin/kc.sh start --optimized \
 
 ## 3. Kubernetes Operator
 
+完整的三副本站点模板、官方八个标注及逐站点上线步骤见 [09｜官方 Multi-Cluster V2 Operator 部署蓝图详解](09-operator-blueprint.md#manifest)。
+
 在两个 Kubernetes 集群分别部署 Operator 和 Keycloak 资源，以下只展示应合并到 `spec` 的关键字段，不是完整可直接提交的 CR。
 
 ```yaml

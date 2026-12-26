@@ -56,6 +56,8 @@ flowchart TB
 | [06 一次跨集群缓存失效](06-invalidation.md) | 从 `PUT /admin/realms/acme` 到远端缓存失效、等待和清理 | [JpaClusterEventStoreProvider.persist()](../../model/jpa/src/main/java/org/keycloak/cluster/jpa/JpaClusterEventStoreProvider.java#L61) |
 | [07 V2 部署、迁移与故障处置](07-deployment.md) | 裸机、Operator、探针、观测 SQL、容量和升级 | [LoadBalancerResource.getStatusForLoadBalancer()](../../services/src/main/java/org/keycloak/services/resources/LoadBalancerResource.java#L66) |
 | [08 测试与可复现实验](08-verification.md) | 模块实测、排除 JAR 的对照、CI 覆盖与四节点验收 | [JdbcPing2Test.testClusterHealth()](../../model/infinispan/src/test/java/org/keycloak/jgroups/protocol/JdbcPing2Test.java#L88) |
+| [09 官方 Multi-Cluster V2 Operator 部署蓝图](09-operator-blueprint.md) | 官方 CR 八个标注、逐站上线、健康检查与升级 | [官方蓝图](../../docs/guides/high-availability/multi-cluster-v2/deploy-keycloak-kubernetes.adoc#L30) |
+| [10 Keycloak Operator 工作原理与工作流程](10-operator-internals.md) | 事件与协调循环、资源生成、扩缩容、证书轮换、兼容性检查和状态回写 | [KeycloakController.reconcile()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakController.java#L112) |
 
 ## 三个容易混淆的名字
 
