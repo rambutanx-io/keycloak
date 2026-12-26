@@ -19,6 +19,11 @@
 总览围绕员工入职、应用访问、企业客户接入、离职撤权和后台对账串起各领域，分篇再对应配置、源码和测试。
 需要实际接入企业目录时，可直接阅读 [User Federation：从 LDAP / AD 到应用授权](15-user-federation.md)。
 
+## 新建 Realm 后默认有什么
+
+[默认对象与权限专题](realm-defaults/README.md)对比首次启动的 `master` 和空白业务 Realm，分篇列出[用户与服务账号](realm-defaults/01-users.md)、[内置 Client ID](realm-defaults/02-clients.md)、[组和默认组](realm-defaults/03-groups.md)、[角色字典](realm-defaults/04-roles.md)及[权限与接口](realm-defaults/05-permissions.md)。
+[本地验证记录](realm-defaults/06-verification.md)包含初始对象快照、用户开户与组继承对照，以及五种身份调用同一组管理接口的实测结果。
+
 ## 二次开发
 
 [二次开发专题](custom-development/README.md) 从业务需求出发，对比现有配置、服务端扩展和源码改造的适用边界。
