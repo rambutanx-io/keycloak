@@ -16,8 +16,11 @@
 | [04 Realm Role 与 Client Role 字典](04-roles.md) | 哪些角色只是预置、哪些自动授予，`realm-admin` 和 `admin` 差在哪里 | [AdminRoles](../../server-spi-private/src/main/java/org/keycloak/models/AdminRoles.java#L66) |
 | [05 权限、接口与授权判断](05-permissions.md) | 为什么能搜索却看不到用户，如何区分账户自助、管理员 RBAC、细粒度管理权限与应用授权 | [AdminPermissions.evaluator()](../../services/src/main/java/org/keycloak/services/resources/admin/fgap/AdminPermissions.java#L40) |
 | [06 验证记录与检查步骤](06-verification.md) | 怎样用本机构建、管理 REST、对照账号与内置测试复核 | [RealmDefaultConfigTest](../../tests/base/src/test/java/org/keycloak/tests/admin/realm/RealmDefaultConfigTest.java#L173) |
+| [07 管理域与业务域隔离](07-realm-isolation.md) | `master` 用户如何只管 `acme`，本域管理员为什么不能跨域，如何将客服限制到某个部门 | [MgmtPermissions.hasOneAdminRoleUnfiltered()](../../services/src/main/java/org/keycloak/services/resources/admin/fgap/MgmtPermissions.java#L174) |
 
 ## 2. 首次启动与新建 Realm 的实测快照
+
+如果要为平台运维、客户管理员和部门客服划分权限，先看 [07 的跨域权限矩阵](07-realm-isolation.md#matrix)和[仅允许查看指定组成员的配置](07-realm-isolation.md#fgap)。
 
 基线为本仓库 `code-analysis` 的 `ca03fde7ba`，业务源码基线 `f6404f22b0`，版本 [999.0.0-SNAPSHOT](../../pom.xml#L28)。
 本次使用本机 `start-dev`、空 H2 内存库、`cache=local`、当前默认功能集，明确传入一个引导用户名 `probe-admin` 和随机密码，没有导入现成业务数据。

@@ -17,6 +17,8 @@
 | 运维代价 | 每次应用变更需要考虑多域配置一致性 | 统一维护，但应用要严格处理成员关系、切换和隔离 |
 | 独立数据库、网络或监管隔离 | 一个实例中的不同 Realm 本身不提供物理隔离 | 也不提供物理隔离，必要时评估独立部署 |
 
+若选择每租户一个 Realm，参见[管理域与业务域隔离实测](../realm-defaults/07-realm-isolation.md)，其中用三个域的同名用户对照平台管理员委派、客户本地授权和业务令牌的隔离边界。
+
 ## 两种访问路径
 
 - **独立域**：由受信配置把租户 A 映射到其 Realm 及发现地址，验证令牌时要求发行者和目标 API 受众匹配，主体按 `iss + sub` 识别。
@@ -25,7 +27,7 @@
 
 ## 源码中如何看到边界
 
-[RealmsResource.resolveRealmAndUpdateSession()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L184) 把 URL 路径中的 Realm 名称解析为本次请求的管理域，[OIDCWellKnownProvider.getConfig()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCWellKnownProvider.java#L106) 构造该域的发行者及端点。
+[RealmsResource.resolveRealmAndUpdateSession()](../../services/src/main/java/org/keycloak/services/resources/RealmsResource.java#L184) 把 URL 路径中的 Realm 名称解析为本次请求的目标 Realm，[OIDCWellKnownProvider.getConfig()](../../services/src/main/java/org/keycloak/protocol/oidc/OIDCWellKnownProvider.java#L106) 构造该域的发行者及端点。
 管理侧从 [RealmsAdminResource.getRealmAdmin()](../../services/src/main/java/org/keycloak/services/resources/admin/RealmsAdminResource.java#L220) 看目标域选择和管理权限评估器，而非按管理员登录域猜测操作目标。
 组织模式的差异则在 [OrganizationMembershipMapper.resolveFromRequestedScopes()](../../services/src/main/java/org/keycloak/organization/protocol/mappers/oidc/OrganizationMembershipMapper.java#L150)，它在同一域内解释组织选择，不创建第二个 issuer。
 
