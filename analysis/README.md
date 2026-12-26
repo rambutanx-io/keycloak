@@ -19,6 +19,11 @@
 总览围绕员工入职、应用访问、企业客户接入、离职撤权和后台对账串起各领域，分篇再对应配置、源码和测试。
 需要实际接入企业目录时，可直接阅读 [User Federation：从 LDAP / AD 到应用授权](15-user-federation.md)。
 
+## 二次开发
+
+[二次开发专题](custom-development/README.md) 从业务需求出发，对比现有配置、服务端扩展和源码改造的适用边界。
+首篇[自定义用户 ID 生成策略](custom-development/01-user-id-generation.md)区分本地主键、OIDC `sub` 和企业 `uid`，说明如何保留导入 ID、定制开户入口，以及何时值得新增生成器 SPI。
+
 ## 集群、缓存与高可用
 
 [专题总览与 8 篇分解](clustering/README.md) 从跨站点登录和 Realm 更新两个例子，说明 [Stateless](clustering/01-stateless.md)、[Infinispan](clustering/02-infinispan.md) 和 [JGroups](clustering/03-jgroups.md) 分别承担什么工作。
