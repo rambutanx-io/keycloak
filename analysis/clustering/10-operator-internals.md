@@ -6,7 +6,9 @@
 例如，修改 `spec.instances: 3` 为 `4` 时，Operator 更新 StatefulSet 的期望副本数，但创建第四个 Pod、把它调度到节点、判断它是否就绪和给它分配登录流量，分别由其他组件完成。
 本文以当前仓库 `f6404f22b0` 的业务源码和 [09 的双站点模板](09-operator-blueprint.md#manifest)为例，沿 `Keycloak/keycloak` 的生命周期跟读；相同机制也适用于单集群部署。
 
-**按问题跳转：** [谁负责什么](#principle) · [什么触发协调](#events) · [一次 reconcile](#reconcile) · [首次部署](#first-run) · [配置转换](#mapping) · [扩容与证书轮换](#changes) · [升级决策](#updates) · [故障与删除](#recovery) · [状态排查](#status) · [测试证据](#tests)。
+**源码分篇：** [11｜CRD 如何生成](11-keycloak-crd.md) · [12｜CR 如何表达目标](12-keycloak-cr.md) · [13｜三者联合工作流程与 API Server 实验](13-operator-lifecycle.md)。
+
+**按问题跳转：** [谁负责什么](#principle) · [Realm 导入](#realm-import) · [客户端控制器](#client-controller) · [什么触发协调](#events) · [一次 reconcile](#reconcile) · [首次部署](#first-run) · [配置转换](#mapping) · [扩容与证书轮换](#changes) · [升级决策](#updates) · [故障与删除](#recovery) · [状态排查](#status) · [测试证据](#tests)。
 
 <a id="principle"></a>
 
@@ -56,6 +58,15 @@ flowchart TB
 
 因此不能把“服务器部署控制器不处理登录请求”误读为“Operator 永远不会调用 Keycloak HTTP API”。
 在 V2 中，两个控制平面各有一份服务器 CR，共享数据库中的 Realm、用户和客户端却不是两套独立数据，应指定一个明确的配置来源，避免两站点同时管理同一业务对象。
+
+### 1.3 从安装产物找到控制器入口
+
+在默认构建的 `operator/target/kubernetes/kubernetes.yml` 里，先找 `Deployment/keycloak-operator` 以及它使用的 `ServiceAccount/keycloak-operator`，不要把它们与运行身份服务的 `StatefulSet/keycloak` 混在一起。
+[operator/pom.xml](../../operator/pom.xml#L25) 默认生成监听当前命名空间的配置，[cluster-wide 构建分支](../../operator/pom.xml#L455)则选择所有命名空间，实际范围还应核对安装方式、运行配置和 RBAC。
+本次默认构建生成了四个控制器对应的 ClusterRole 和命名空间 RoleBinding，另有源模板中的[集群级授权](../../operator/src/main/kubernetes/kubernetes.yml#L2)，不能仅因看到 ClusterRole 就推断能在所有命名空间管理服务器。
+
+源码调试可从 `Reconciler<T>` 的类型参数反查主资源，从 `@Workflow` 看有哪些依赖，再到单个依赖类的 `desired()` 查看目标对象如何生成。
+例如 `KeycloakController` 能显式执行工作流，而 `KeycloakClientBaseController` 还实现了 `Cleaner<R>`，后者需要处理 Kubernetes 对象之外的服务器端客户端删除。
 
 <a id="events"></a>
 
@@ -439,11 +450,113 @@ done
 如果工作负载存在而 `currentRevision` 与 `updateRevision` 长期不同，按修订版本定位异常 Pod，核对镜像拉取、证书挂载、数据库连接和就绪探针。
 如果 `Ready=True` 但用户仍不能登录，转到 [Router、站点 VIP 与全局入口验收](09-operator-blueprint.md#acceptance)，不要只重复提交 CR。
 
+<a id="realm-import"></a>
+
+## 10. 另一种执行路径：Realm 导入控制器与一次性 Job
+
+以 [12 的 `KeycloakRealmImport/import-acme`](12-keycloak-cr.md#other-crs) 为例，目标是把名为 `acme` 的新 Realm 写入现有服务器使用的数据库，不是创建另一个 Keycloak 集群。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as Kubernetes API
+    participant R as KeycloakRealmImportController
+    participant S as Secret 与 Job 依赖
+    participant J as 导入 Pod
+    participant DB as Keycloak 数据库
+    K-->>R: KeycloakRealmImport / import-acme 资源事件
+    R->>K: 读取同命名空间 Keycloak 和 StatefulSet
+    alt 尚无就绪副本
+        R->>K: 回写等待或错误状态并安排重查
+    else 至少一个副本就绪且需要创建导入 Job
+        R->>S: reconcileManagedWorkflow()
+        S->>K: 写入 Secret keycloak-acme-realm，键 acme-realm.json
+        S->>K: 提交 Job import-acme 并挂载 Secret
+        K-->>J: Job 控制器和 kubelet 启动导入容器
+        J->>DB: kc.sh import --file=.../acme-realm.json --override=false
+        J-->>K: 进程退出，Job 更新成功或失败计数
+        K-->>R: Job 变化触发后续协调
+        R->>K: updateStatus() 汇总 Started / Done / HasErrors
+    end
+```
+
+| 断点 | 如何处理输入 | 可以核对的结果 |
+| --- | --- | --- |
+| [KeycloakRealmImportController.reconcile()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportController.java#L55) | 按 `spec.keycloakCRName` 查找同名 StatefulSet 与 `Keycloak`，同时检查现有 Job 是否属于导入 CR | 条件是 `readyReplicas > 0`，无需等目标 3 个 Pod 全部就绪；找不到目标 CR 时 `require()` 可抛出异常 |
+| [工作流依赖](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportController.java#L46) | Job 的 `dependsOn` 明确依赖 `realm-import-secret` | 这是代码声明的依赖，不是根据注解书写顺序猜测 |
+| [KeycloakRealmImportSecretDependentResource.desired()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportSecretDependentResource.java#L27) | 将 `spec.realm` 序列化为 JSON，编码后写入受管 Secret | Secret 名从服务器名与 Realm 名派生，文件名为 `acme-realm.json`，Base64 不是加密 |
+| [KeycloakRealmImportJobDependentResource.desired()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportJobDependentResource.java#L64) | 以服务器 Pod 模板为基础改写容器，注入占位符引用，重设 `KC_CACHE=local`，令 `app=keycloak-realm-import` | 导入容器不是业务 Service 的后端，也不是新增的常驻 Keycloak 节点 |
+| [buildKeycloakJobContainer()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportJobDependentResource.java#L150) | 启动 `/opt/keycloak/bin/kc.sh --verbose import --file=/mnt/realm-import/acme-realm.json --override=false` 并移除三个服务器探针 | 导入走独立命令进程，不是向运行中的服务器发送 `POST /admin/realms` |
+| [KeycloakRealmImportController.updateStatus()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportController.java#L111) | 检查工作负载和 Job 的 `succeeded`、`failed`，由 [StatusBuilder](../../operator/src/main/java/org/keycloak/operator/crds/v2beta1/realmimport/KeycloakRealmImportStatusBuilder.java#L47) 汇总状态 | `Done` 说明 Job 报告成功，不代表已有 Realm 被覆盖或后续手工修改会同步回 CR |
+
+[导入 Job 的依赖类](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakRealmImportJobDependentResource.java#L57) 实现的是 `Creator` 与 `GarbageCollected`，不像服务器 StatefulSet 那样持续更新一个运行中模板。
+按[官方导入指南](../../docs/guides/operator/realm-import.adoc#L18)，完成并验证后可清理导入 CR 及其 Job，不应通过反复提交同名导入 CR 维护 Realm 配置。
+
+<a id="client-controller"></a>
+
+## 11. 客户端控制器：从 Kubernetes CR 到 Keycloak Admin API v2
+
+### 11.1 协议子类与公共控制器
+
+[KeycloakClientBaseController](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L100) 用三个泛型参数分别表达 Kubernetes 主资源、服务器端客户端表示、CR 中裁剪过的表示。
+公共 `reconcile()` 实现管理调用与状态更新，子类决定协议类型和凭据预处理，当前为[预览功能](../../docs/guides/operator/managing-clients.adoc#L7)。
+
+| 分支 | 输入与转换 | 是否需要再次轮询 |
+| --- | --- | --- |
+| [KeycloakOIDCClientController.prepareRepresentation()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakOIDCClientController.java#L44) | 从 `auth` 中取 `secretRef`，读取同命名空间 Secret，核对 `operator.keycloak.org/kind: KeycloakOIDCClient` **标签**与键，把值传入目标表示并移除引用字段 | 有 Secret 引用时返回 `true`，以便定时检测引用变化；缺失的必需引用会报错 |
+| [KeycloakSAMLClientController.prepareRepresentation()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakSAMLClientController.java#L35) | 使用 `SAMLClientRepresentation`，没有上述 OIDC 密钥展开步骤 | 返回 `false`，不因该预处理分支安排轮询 |
+
+`Secret/keycloak-admin` 用来让 Operator 以管理服务账号登录，OIDC 的 `spec.client.auth.secretRef` 则属于被管理的业务客户端，不能互换。
+
+### 11.2 `orders-web` 创建或更新的调用链
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant K as Kubernetes API
+    participant O as 客户端控制器
+    participant A as Keycloak Admin Client
+    participant S as Keycloak Server
+    K-->>O: KeycloakOIDCClient / orders-web 发生变化
+    O->>K: 同命名空间读取 Keycloak CR 及按需引用的 Secret
+    O->>O: 核对特性、转换表示、写入 clientId、计算摘要
+    alt 目标表示摘要与既有状态一致
+        O->>O: 跳过本轮 createOrUpdateClient()
+    else 目标表示变化，且控制器检查通过
+        O->>K: 读取就绪副本及 keycloak-admin 凭据引用
+        O->>A: 构造 master Realm 管理客户端
+        A->>S: POST /realms/master/protocol/openid-connect/token<br/>grant_type=client_credentials
+        S-->>A: 200 管理访问令牌
+        A->>S: PUT /admin/api/acme/clients/v2/orders-web
+        S-->>A: 201 创建或 200 更新，返回客户端表示
+        A-->>O: 读取服务端 UUID
+    end
+    O->>K: 必要时回写 status，按引用决定是否重查
+```
+
+1. [hasFeatureEnabled()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L232) 读取目标 `Keycloak.spec.features.enabled`，要求显式包含 `client-admin-api:v2` 或者列表只有 `preview`，不是远程探测服务器的实际构建能力。
+2. [reconcile()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L156) 转为目标表示，补协议判别字段，把 `metadata.name` 写入 `clientId`；目标表示的摘要与既有 `status.hash` 不同时才发起写入。
+3. [invoke()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L304) 先确认至少一个就绪副本，[getAdminClient()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L329) 读取 `<服务器 CR 名>-admin` 中的 `client-id`、`client-secret`，用 `master` 的客户端凭据流程获取管理权限。
+4. [getAdminUrl()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L444) 在没有地址覆盖时选用站内 Service，按本文示例为 `https://keycloak-service.keycloak.svc:8443`，若配置相对路径则在其后追加，默认不走全局 LB。
+5. [AdminRootV2](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L289) 拼接 [clients/v2](../../rest/admin-v2/api/src/main/java/org/keycloak/admin/api/AdminApi.java#L12)、[客户端标识](../../rest/admin-v2/api/src/main/java/org/keycloak/admin/api/client/ClientsApi.java#L71) 和 [PUT](../../rest/admin-v2/api/src/main/java/org/keycloak/admin/api/client/ClientApi.java#L39)，这里的 `orders-web` 是 `clientId`，不是内部 UUID。
+6. [DefaultClientApi.createOrUpdateClient()](../../rest/admin-v2/services/src/main/java/org/keycloak/rest/admin/api/client/DefaultClientApi.java#L77) 读取现有客户端、检查路径与请求体 ID，创建返回 201，更新返回 200；[控制器成功分支](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L186)读取返回值，错误路径则通过 [updateErrorStatus()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L279) 记录并安排重试。
+
+**比较目标摘要不等于读取服务器实际配置。**
+如果管理员绕过 CR 直接修改服务器客户端，控制器不会据此立即发现差异，之后的声明式写入又可能覆盖手工变更，见[官方警告](../../docs/guides/operator/managing-clients.adoc#L14)。
+
+### 11.3 删除客户端为什么不同于删除 Realm 导入 CR
+
+[cleanup()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakClientBaseController.java#L246) 是客户端控制器的清理入口，正常情况下通过 finalizer 在 Kubernetes 最终移除 CR 前执行 `DELETE /admin/api/acme/clients/v2/orders-web`。
+[DefaultClientApi.deleteClient()](../../rest/admin-v2/services/src/main/java/org/keycloak/rest/admin/api/client/DefaultClientApi.java#L161) 删除成功返回 204，控制器把已不存在的 404 视为清理完成，其他管理调用异常则不会在这个分支被当作成功。
+如果指向的 `Keycloak` CR 已不存在，或当前特性检查不通过，代码可能直接允许 Kubernetes 删除客户端 CR 而没有清理服务器对象。
+因此应先处理客户端 CR 并核实业务对象，再下线服务器 CR，参考[官方删除顺序说明](../../docs/guides/operator/managing-clients.adoc#L196)。
+
 <a id="tests"></a>
 
-## 10. 运行测试与证据边界
+## 12. 运行测试与证据边界
 
-本次使用 Maven Wrapper 运行两组测试，`-Poperator` 将模块加入构建，`verify` 对应[模块中的测试执行阶段](../../operator/pom.xml#L368)。
+原有服务器部署与更新专题使用 Maven Wrapper 运行以下两组测试，新增的 CRD、导入及客户端路径验证另见 [13 的验证记录](13-operator-lifecycle.md#experiment)，两份记录包含重复的单元测试，不能相加。
+`-Poperator` 将模块加入构建，`verify` 对应[模块中的测试执行阶段](../../operator/pom.xml#L368)。
 
 ```bash
 ./mvnw -B -ntp -Poperator -pl :keycloak-operator -am verify \

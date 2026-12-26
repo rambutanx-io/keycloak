@@ -7,7 +7,7 @@
 外部负载均衡器（LB）选择站点，站点入口选择就绪的 Pod；Operator 负责维护部署，不代理登录流量，也不负责数据库选主。
 
 如果要照着部署，依次检查[基础设施](#requirements)、[安装与依赖](#prepare)、[CR 模板](#manifest)、[逐站上线](#rollout)和[验收](#acceptance)。
-如果要读源码，先对照[官方八个标注](#callouts)和[站内资源清单](#reconciliation)，再读独立专题 [10｜Keycloak Operator 工作原理与工作流程](10-operator-internals.md)。
+如果要读源码，先对照[官方八个标注](#callouts)和[站内资源清单](#reconciliation)，再看 [CRD 如何定义字段](11-keycloak-crd.md)、[CR 如何声明实例](12-keycloak-cr.md)、[Operator 如何协调](10-operator-internals.md)以及[三者的完整工作流程](13-operator-lifecycle.md)。
 
 ## 1. 蓝图的适用范围与官方依据
 

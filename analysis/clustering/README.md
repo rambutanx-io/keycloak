@@ -57,7 +57,15 @@ flowchart TB
 | [07 V2 部署、迁移与故障处置](07-deployment.md) | 裸机、Operator、探针、观测 SQL、容量和升级 | [LoadBalancerResource.getStatusForLoadBalancer()](../../services/src/main/java/org/keycloak/services/resources/LoadBalancerResource.java#L66) |
 | [08 测试与可复现实验](08-verification.md) | 模块实测、排除 JAR 的对照、CI 覆盖与四节点验收 | [JdbcPing2Test.testClusterHealth()](../../model/infinispan/src/test/java/org/keycloak/jgroups/protocol/JdbcPing2Test.java#L88) |
 | [09 官方 Multi-Cluster V2 Operator 部署蓝图](09-operator-blueprint.md) | 官方 CR 八个标注、逐站上线、健康检查与升级 | [官方蓝图](../../docs/guides/high-availability/multi-cluster-v2/deploy-keycloak-kubernetes.adoc#L30) |
-| [10 Keycloak Operator 工作原理与工作流程](10-operator-internals.md) | 事件与协调循环、资源生成、扩缩容、证书轮换、兼容性检查和状态回写 | [KeycloakController.reconcile()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakController.java#L112) |
+| [10 Keycloak Operator 工作原理与工作流程](10-operator-internals.md) | 服务器协调循环、扩缩容、升级、Realm 导入与客户端管理 | [KeycloakController.reconcile()](../../operator/src/main/java/org/keycloak/operator/controllers/KeycloakController.java#L112) |
+| [11 CRD 源码](11-keycloak-crd.md) | Java 注解、生成与打包、版本兼容、校验规则、子资源 | [MultiVersionCRDPostProcessor.process()](../../operator/src/main/java/org/keycloak/operator/MultiVersionCRDPostProcessor.java#L10) |
+| [12 CR 源码](12-keycloak-cr.md) | 四种 YAML、服务器 31 个字段、Java 对象与配置转换 | [KeycloakSpec](../../operator/src/main/java/org/keycloak/operator/crds/v2beta1/deployment/KeycloakSpec.java#L54) |
+| [13 CRD、CR 与 Operator 的完整工作流程](13-operator-lifecycle.md) | API 注册、首次部署、扩容、业务对象管理、删除及隔离实验 | [CRDTest.testKeycloak()](../../operator/src/test/java/org/keycloak/operator/testsuite/apiserver/CRDTest.java#L96) |
+
+## 按源码追踪 Kubernetes 部署
+
+从 [13｜三者的完整工作流程](13-operator-lifecycle.md) 开始，可以先看清为什么安装 CRD、成功创建 CR 和应用真正就绪是三件事。
+再按 [11｜资源类型](11-keycloak-crd.md) → [12｜资源实例](12-keycloak-cr.md) → [10｜控制器](10-operator-internals.md) 分层下断点。
 
 ## 三个容易混淆的名字
 
