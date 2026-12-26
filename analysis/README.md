@@ -31,6 +31,10 @@
 
 在 Kubernetes 上部署双站点时，可按[官方 Multi-Cluster V2 Operator 蓝图详解](clustering/09-operator-blueprint.md)准备集群与 CR，再读 [Keycloak Operator 工作原理与工作流程](clustering/10-operator-internals.md)，跟踪首次部署、扩容、证书轮换和升级。
 
+## 自营 IAM SaaS 的成本与收益
+
+[16｜基于 Keycloak 自营 IAM SaaS](16-iam-saas-economics.md)对比企业订阅、托管和私有化交付，按研发、部署与获客成本测算[盈亏平衡](16-iam-saas-economics.md#break-even)、[三年现金流](16-iam-saas-economics.md#cash-flow)和[回款延迟的影响](16-iam-saas-economics.md#sensitivity)。
+
 ## 直接查路径、页面和模型
 
 | 手上的线索 | 查阅入口 |
